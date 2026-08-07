@@ -1,4 +1,5 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -18,8 +19,8 @@ Deno.serve(async (request) => {
 
   try {
     const url = Deno.env.get('SUPABASE_URL')
-    const publicKey = Deno.env.get('SUPABASE_ANON_KEY') || Deno.env.get('SUPABASE_PUBLISHABLE_KEY')
-    const secretKey = Deno.env.get('SUPABASE_SECRET_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    const publicKey = Deno.env.get('SUPABASE_ANON_KEY')
+    const secretKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
     const authorization = request.headers.get('Authorization')
 
     if (!url || !publicKey || !secretKey) return json({ error: 'Function environment is incomplete.' }, 500)
@@ -37,7 +38,7 @@ Deno.serve(async (request) => {
     if (userError || !userData.user) return json({ error: 'Invalid authenticated user.' }, 401)
 
     const { data: actor, error: actorError } = await adminClient.from('profiles')
-      .select('id,status,platform_roles(role)')
+      .select('id,status,platform_roles:platform_roles!platform_roles_profile_id_fkey(role)')
       .eq('auth_user_id', userData.user.id).eq('status', 'active').single()
     if (actorError || !actor) return json({ error: 'Active portal profile required.' }, 403)
 
@@ -56,6 +57,12 @@ Deno.serve(async (request) => {
 
     if (!/^\S+@\S+\.\S+$/.test(email)) return json({ error: 'A valid email address is required.' }, 400)
     if (fullName.length < 2 || fullName.length > 120) return json({ error: 'Full name must contain 2-120 characters.' }, 400)
+    if (phoneNumber) {
+      const phoneDigits = phoneNumber.replace(/\D/g, '')
+      if (!/^\+?[0-9 ()-]+$/.test(phoneNumber) || phoneDigits.length < 7 || phoneDigits.length > 15) {
+        return json({ error: 'Phone number must contain 7-15 digits and may use a leading +, spaces, hyphens or parentheses.' }, 400)
+      }
+    }
     if (!['school_teacher','school_management','committee_viewer'].includes(role)) {
       return json({ error: 'Invalid school role.' }, 400)
     }

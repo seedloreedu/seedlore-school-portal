@@ -14,14 +14,20 @@ Current milestone status:
 - The React/Supabase portal is implemented and the latest production build passed.
 - The complete database setup ran successfully in Supabase.
 - The 14 July incremental database update was prepared for existing installations.
+- Features 1-7 are implemented in the database and frontend: trainer administration,
+  trainer-school scope, certificate tracking, student development observations, the
+  action centre, filtered dashboard PDF export and trainer schedule conflict detection.
 - Super Admin global school access was repaired after the initial setup revoked the
   private RLS-helper permissions. The verification query now returns `true` for both
   private-schema usage and `has_platform_role` execution.
 - The frontend is connected to Supabase project `uqidwotiiapdxhoqeldc`.
-- Role-appropriate filters are implemented across Dashboard, Schools, People & Access,
-  Batches, Nominations, Session Delivery and Student Progress.
-- Deployment of the `invite-school-user` Edge Function was explained, but its successful
-  hosted deployment has not yet been explicitly confirmed in conversation.
+- Role-appropriate filters are implemented across all operational and reporting pages.
+- The project is stored at
+  `https://github.com/seedloreedu/seedlore-school-portal` on the `main` branch.
+- Netlify deployment is in progress for the `seedlorescholls` site. The Vite environment
+  variables and the expected Netlify secret-scanning exclusion were documented.
+- Deployment of the `invite-school-user` and `manage-trainer` Edge Functions was
+  explained, but successful hosted deployment has not yet been explicitly confirmed.
 - Full end-to-end role testing is still required before production use.
 
 ## Product purpose
@@ -100,8 +106,8 @@ npm run provision:demo-users
 ```
 
 That command requires `SUPABASE_SECRET_KEY` or legacy `SUPABASE_SERVICE_ROLE_KEY` only in
-the trusted terminal environment. It defaults demo passwords to `testsuperbase`; this is
-testing-only and must be replaced before production.
+the trusted terminal environment. Demo credentials are testing-only, must be distributed
+separately to testers and must be replaced before production.
 
 ## Database installation and update paths
 
@@ -134,6 +140,20 @@ It implements:
 
 The matching migration source is also at
 `supabase/migrations/202607140001_restrict_school_creation.sql`.
+
+After the incremental update, run `SEEDLORE_FEATURES_1_TO_7_UPDATE_20260714.sql` once.
+It installs:
+
+- trainer profiles and school-level trainer availability;
+- certificate eligibility, recommendation, issue and receipt tracking;
+- trainer-authored student strengths and development observations;
+- action-centre and restricted student-outcome RPCs;
+- trainer calendar data and schedule-conflict support;
+- supporting validation triggers, RLS, audit triggers and selective helper grants.
+
+The trainer-school seed statement explicitly casts `active` to
+`public.account_status`; this is required by PostgreSQL when the insert source is a
+`SELECT` expression.
 
 ## Critical RLS helper permission repair
 
@@ -203,7 +223,8 @@ The `private` schema must remain absent from Supabase's exposed API schema list.
 - School-scoped roles live in `school_memberships`.
 - Admin and Super Admin are global and do not need memberships in individual schools.
 - Teachers, Management and Committee Viewers require an active membership in the school.
-- Trainers obtain operational scope through assigned batches.
+- Trainers obtain school visibility through active trainer-school assignments and
+  operational scope through assigned batches.
 
 Important RPCs:
 
@@ -212,6 +233,9 @@ Important RPCs:
 - `public.approve_and_enroll_nomination(...)`
 - `public.create_school_with_classes(...)`
 - `public.delete_empty_school(uuid)`
+- `public.delete_or_archive_trainer(uuid)`
+- `public.school_action_center(uuid)`
+- `public.school_student_outcomes(uuid)`
 
 ## Roles and current capability matrix
 
@@ -224,6 +248,8 @@ Important RPCs:
 | Archive/delete school | Yes | No | No | No | No | No |
 | Invite school user | Yes | Yes | No | No | No | No |
 | Assign school roles | Yes | Yes | No | No | No | No |
+| Manage trainer identity | Yes | No | No | No | No | No |
+| Assign trainer to school | Yes | Yes | No | No | No | No |
 | Assign teacher classes/batches | Yes | Yes | No | No | No | No |
 | Create/edit batch | Yes | Yes | No | No | No | No |
 | Archive/delete batch | Yes | No | No | No | No | No |
@@ -233,31 +259,41 @@ Important RPCs:
 | Complete sessions | Yes | Yes | Assigned | No | No | No |
 | Record attendance | Yes | Yes | Assigned | No | No | No |
 | View sensitive student progress | Yes | Yes | Assigned | No | Assigned | No |
+| Add development observation | No | No | Assigned | No | No | No |
+| View shared development observations | Yes | Yes | Assigned | Own school | Assigned | No |
+| Recommend certificate | Yes | Yes | Assigned | No | No | No |
+| Issue/confirm certificate | Yes | Yes | No | No | No | No |
+| View action centre | Yes | Yes | Assigned | Own school | Own school | Own school |
+| View trainer calendar | Yes | Yes | Assigned | No | No | No |
+| Export filtered dashboard to PDF | Yes | Yes | Assigned | Own school | Own school | Own school |
 
 ### Super Admin
 
 Global across all schools. Can create, update, archive and conditionally delete schools;
-manage school access; assign teachers; manage batches; review/enroll nominations; and
-perform privileged deletion operations. A school with operational history must be
+manage school access; create/edit/remove or archive trainers; assign trainers to schools;
+assign teachers; manage batches; review/enroll nominations; issue certificates; and
+perform privileged deletion operations. A school or trainer with operational history is
 archived rather than permanently deleted.
 
 ### Admin
 
 Global across all schools. Can update schools, invite and assign school users, manage
-teacher class/batch scope, create/edit batches, review/enroll nominations and oversee
-delivery. Cannot create or delete schools and has fewer platform-role/deletion powers.
+teacher class/batch scope, assign existing trainers to schools, create/edit batches,
+review/enroll nominations, issue certificates and oversee delivery. Cannot create or
+delete schools or manage trainer identities.
 
 ### Trainer
 
-Scoped to assigned batches. Can view assigned schools/batches and enrolled students,
-complete sessions, record attendance and maintain permitted progress/notes. Cannot
-manage users or submit teacher nominations.
+Receives school availability through trainer-school assignment and delivery authority
+through assigned batches. Can view assigned schools/batches and enrolled students,
+complete sessions, record attendance, add development observations and recommend
+certificate status. Cannot issue certificates, manage users or submit nominations.
 
 ### School Management
 
-Currently dashboard-only for its own active school membership. It receives aggregate
-visibility and not general sensitive student access. Future operational powers require a
-separate product decision.
+Can view its school dashboard, action centre, shared student development observations and
+certificate status. It does not receive general sensitive student-table access or edit
+capabilities. Future operational powers require a separate product decision.
 
 ### School Teacher
 
@@ -300,7 +336,9 @@ batch progress, attendance, delivery hours, session progress, project tracking, 
 and dashboard-visible trainer notes. The UI currently exposes school, grade and batch
 filters. Academic-period and date-range controls now pass through to the RPC. Batch
 options are retained independently from the filtered response so users can switch
-directly between batches.
+directly between batches. **Download PDF** opens the browser print dialog and produces an
+A4 portrait report containing the current school, academic-period, grade, batch and date
+filters. Users select **Save as PDF** in the print destination.
 
 ### Cross-page filters
 
@@ -358,17 +396,57 @@ but never replace database authorization.
   progress data.
 - Management and Committee remain excluded from general sensitive student rows.
 
+### Trainers
+
+- Super Admin can add and edit trainer identity, code, contact details, expertise,
+  qualifications, availability, joining date and status through `manage-trainer`.
+- Admin and Super Admin can assign an existing trainer to one or more active schools.
+- A trainer must be actively available to a school before being assigned to one of its
+  batches.
+- Removing a trainer with operational history archives the trainer and ends active school
+  assignments; an unused trainer may be deleted.
+
+### Certificates
+
+- Authorized users can search by student, batch or certificate number and filter status.
+- Trainers may record eligibility, recommendation or withholding details.
+- Only Admin and Super Admin may issue a certificate or confirm receipt.
+- Issue/receipt states require the corresponding certificate number, actor and timestamps.
+
+### Student development
+
+- Assigned trainers can add dated observations containing strengths, development areas
+  and recommendations.
+- Visibility can be School staff, Dashboard or Seedlore only.
+- Assigned teachers and School Management see only observations shared with school staff
+  or the dashboard; platform administrators and authorized trainers have broader access.
+
+### Action centre
+
+The action centre ranks authorized follow-up items by severity and links users to the
+relevant page. Items can include unresolved alerts, nominations requiring review or
+consent, overdue sessions, batches without trainers and certificates awaiting issue.
+
+### Trainer calendar
+
+Admin, Super Admin and Trainer roles can review scheduled trainer sessions, filter by
+trainer/date and see overlapping assignments flagged as conflicts. This is a review and
+conflict-detection view; session rescheduling remains outside the current screen.
+
 ## Edge Function deployment
 
-Function source:
+Function sources:
 
 ```text
 supabase/functions/invite-school-user/index.ts
+supabase/functions/manage-trainer/index.ts
 ```
 
-It validates the caller's JWT, requires Admin/Super Admin, safely uses the hosted secret
-key, invites or links the Auth user, creates/updates the profile and creates the initial
-school membership.
+Both validate the caller's JWT and use hosted server credentials rather than browser
+credentials. `invite-school-user` requires Admin/Super Admin and invites or links the Auth
+user, creates/updates the profile and creates the initial school membership.
+`manage-trainer` requires Super Admin and manages the Auth/profile/platform-role/trainer
+identity transaction required by the Trainers screen.
 
 Run from a VS Code/PowerShell terminal in the project directory, not from SQL Editor:
 
@@ -376,13 +454,44 @@ Run from a VS Code/PowerShell terminal in the project directory, not from SQL Ed
 cd C:\Edtech\school-portal
 npx supabase login
 npx supabase functions deploy invite-school-user --project-ref uqidwotiiapdxhoqeldc
+npx supabase functions deploy manage-trainer --project-ref uqidwotiiapdxhoqeldc
 npx supabase functions list --project-ref uqidwotiiapdxhoqeldc
 ```
 
 JWT verification must remain enabled. Do not deploy with `--no-verify-jwt`.
 
-After deployment, verify the function appears in the Supabase Functions page and test
-People & Access -> Invite school user with a real test email.
+After deployment, verify both functions appear in Supabase and test People & Access ->
+Invite school user and Trainers -> Add trainer with controlled test addresses.
+
+## GitHub and Netlify deployment
+
+Repository:
+
+```text
+https://github.com/seedloreedu/seedlore-school-portal
+```
+
+Netlify build configuration:
+
+```text
+Build command: npm run build
+Publish directory: dist
+```
+
+Required Netlify environment keys are `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY`. Both are browser-public Supabase client configuration. Never
+use a service-role, `sb_secret_...`, database password or JWT secret in a `VITE_` key.
+
+Because Vite intentionally embeds these two values into the browser bundle, Netlify
+secret scanning may flag them. Keep scanning enabled and configure:
+
+```text
+SECRETS_SCAN_OMIT_KEYS=VITE_SUPABASE_URL,VITE_SUPABASE_ANON_KEY
+```
+
+After the final Netlify URL is confirmed, configure it as the Supabase Auth Site URL and
+add the matching `/**` redirect URL. Hash-based routing means no Netlify SPA rewrite is
+currently required.
 
 ## Data model
 
@@ -396,12 +505,15 @@ Main tables:
 - `student_nominations`, `students`, `batch_enrollments`
 - `sessions`, `session_trainers`, `attendance_records`
 - `student_project_progress`, `trainer_notes`, `alerts`, `audit_events`
+- `trainers`, `trainer_school_assignments`
+- `student_certificates`, `student_development_notes`
 
 Hierarchy:
 
 ```text
 School
 |-- memberships and representatives
+|-- trainer availability assignments
 |-- academic periods
 |-- classes and teacher assignments
 |-- batches
@@ -409,8 +521,9 @@ School
 |   |-- assigned teachers and trainers
 |   |-- nominations, students and enrollments
 |   |-- sessions and attendance
-|   +-- student project progress
-+-- aggregate dashboard, alerts and dashboard notes
+|   |-- student project progress and development observations
+|   +-- certificate status
++-- aggregate dashboard, action centre, alerts and dashboard notes
 ```
 
 ## Security invariants
@@ -429,6 +542,9 @@ Security is enforced in PostgreSQL, not merely by hiding frontend controls.
 10. Application audit events are immutable.
 11. Service-role/secret keys never enter the browser bundle.
 12. Private helper functions receive only the selective permissions required by RLS.
+13. Trainers must be school-authorized before batch assignment.
+14. Certificate issuance and receipt are restricted to platform administrators.
+15. Development-note visibility is enforced in database policies and outcome RPCs.
 
 Core rule:
 
@@ -456,7 +572,8 @@ Demo platform users include:
 
 School Management, Committee and three Teacher profiles are included for each demo
 school. Their full list is in `scripts/provision-demo-users.mjs` and the database view
-`public.demo_account_manifest`. Current shared testing password: `testsuperbase`.
+`public.demo_account_manifest`. The test coordinator supplies passwords separately; they
+must not be stored in testing handbooks or defect reports.
 
 ## Important source files
 
@@ -465,8 +582,10 @@ school. Their full list is in `scripts/provision-demo-users.mjs` and the databas
 - `README.md` - concise setup/deployment instructions
 - `SEEDLORE_SUPABASE_SETUP.sql` - complete fresh-project database
 - `SEEDLORE_INCREMENTAL_UPDATE_20260714.sql` - existing-project update
+- `SEEDLORE_FEATURES_1_TO_7_UPDATE_20260714.sql` - feature 1-7 database update
 - `supabase/migrations/202607140001_restrict_school_creation.sql` - migration source
 - `supabase/functions/invite-school-user/index.ts` - trusted invitation function
+- `supabase/functions/manage-trainer/index.ts` - trusted trainer identity function
 - `scripts/provision-demo-users.mjs` - trusted demo Auth provisioning
 - `src/App.jsx` - authentication gate and hash routing
 - `src/context/AuthContext.jsx` - session, role and school context
@@ -477,6 +596,10 @@ school. Their full list is in `scripts/provision-demo-users.mjs` and the databas
 - `src/components/BatchEditorModal.jsx` - batch create/edit/assignments
 - `src/pages/DashboardPage.jsx` - dashboard
 - `src/pages/ResourcePages.jsx` - school, people, batch, nomination, session and progress pages
+- `src/pages/AdvancedPages.jsx` - trainers, certificates, development, actions and calendar
+- `PORTAL_TESTING_USER_GUIDE.md` - editable tester/user-guide source
+- `Seedlore_Schools_Portal_Testing_User_Guide.docx` - tester-ready Word guide
+- `scripts/generate-user-guide-docx.py` - dependency-free Word guide generator
 - `src/lib/supabase.js` - browser client
 - `src/styles/` - responsive component/page styling
 
@@ -490,6 +613,9 @@ Confirmed:
 - RLS private-helper privileges now return `true`/`true` in Supabase SQL Editor.
 - Local production build passed after the latest UI milestone.
 - The production build also passed after implementing the complete filter milestone.
+- Features 1-7 frontend and SQL sources are present in the repository.
+- Dashboard export is configured for A4 portrait and respects the active filters.
+- GitHub remote is configured for `seedloreedu/seedlore-school-portal`.
 
 Still to verify explicitly:
 
@@ -503,20 +629,24 @@ Still to verify explicitly:
 - Teacher assignment and nomination workflow against hosted Supabase.
 - Batch creation/edit and trainer assignment against hosted Supabase.
 - Attendance and project progress role restrictions.
+- `manage-trainer` deployment and trainer create/edit/archive workflow.
+- Feature 1-7 SQL execution against the hosted project after the enum-cast correction.
+- Certificate, development-note, action-centre and calendar workflows for every role.
+- Final Netlify deployment, environment variables, Supabase Auth redirect and login.
 
 ## Next work in priority order
 
-1. Rerun the latest idempotent `SEEDLORE_INCREMENTAL_UPDATE_20260714.sql` so the hosted
-   project receives the academic-period dashboard-filter policy.
-2. Test all new filters with Super Admin, Admin, Teacher, Trainer, Management and Committee.
-3. Deploy/list/test the invitation Edge Function if not already confirmed.
-4. Execute an end-to-end role test matrix for Super Admin, Admin, Teacher, Trainer,
+1. Confirm the incremental and feature 1-7 SQL updates completed on hosted Supabase.
+2. Deploy/list/test both Edge Functions if not already confirmed.
+3. Complete Netlify deployment and configure Supabase Auth production URLs.
+4. Execute the tester guide and end-to-end role matrix for Super Admin, Admin, Teacher, Trainer,
    Management and Committee Viewer.
-5. Add automated RLS/integration tests for cross-school isolation, unassigned-user denial,
+5. Record defects, screenshots and role/account used for each failed scenario.
+6. Add automated RLS/integration tests for cross-school isolation, unassigned-user denial,
    capacity concurrency and Admin/Super Admin differences.
-6. Add remaining authorized CRUD: periods/classes, catalog/projects, session rescheduling,
-   trainer assignment, progress editing, trainer notes, alerts and membership suspension.
-7. Prepare production Auth URLs, real domains, individual passwords, MFA, monitoring and
+7. Add remaining authorized CRUD: periods/classes, catalog/projects, session rescheduling,
+   progress editing, alerts and membership suspension.
+8. Prepare real identities, individual passwords, MFA, monitoring and
    backups.
 
 ## Open product decisions

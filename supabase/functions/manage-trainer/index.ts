@@ -1,4 +1,5 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
+import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -13,20 +14,27 @@ Deno.serve(async (request) => {
   if (request.method !== 'POST') return reply({ error: 'Method not allowed' }, 405)
   try {
     const url = Deno.env.get('SUPABASE_URL')
-    const publicKey = Deno.env.get('SUPABASE_ANON_KEY') || Deno.env.get('SUPABASE_PUBLISHABLE_KEY')
-    const secretKey = Deno.env.get('SUPABASE_SECRET_KEY') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    const publicKey = Deno.env.get('SUPABASE_ANON_KEY')
+    const secretKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
     const authorization = request.headers.get('Authorization')
     if (!url || !publicKey || !secretKey) return reply({ error: 'Function environment is incomplete.' }, 500)
     if (!authorization) return reply({ error: 'Authentication required.' }, 401)
 
-    const caller = createClient(url, publicKey, { global: { headers: { Authorization: authorization } }, auth: { persistSession: false } })
-    const admin = createClient(url, secretKey, { auth: { persistSession: false } })
+    const caller = createClient(url, publicKey, {
+      global: { headers: { Authorization: authorization } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+    const admin = createClient(url, secretKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
     const { data: userData, error: userError } = await caller.auth.getUser()
     if (userError || !userData.user) return reply({ error: 'Invalid authenticated user.' }, 401)
-    const { data: actor } = await admin.from('profiles').select('id,status,platform_roles(role)')
+    const { data: actor, error: actorError } = await admin.from('profiles')
+      .select('id,status,platform_roles:platform_roles!platform_roles_profile_id_fkey(role)')
       .eq('auth_user_id', userData.user.id).eq('status', 'active').single()
+    if (actorError || !actor) return reply({ error: 'Active portal profile required.' }, 403)
     const roles = (actor?.platform_roles || []).map((item: { role: string }) => item.role)
-    if (!actor || !roles.includes('seedlore_super_admin')) {
+    if (!roles.includes('seedlore_super_admin')) {
       return reply({ error: 'Only Seedlore Super Admin may manage trainer records.' }, 403)
     }
 
@@ -38,7 +46,15 @@ Deno.serve(async (request) => {
     const code = String(body.trainer_code || '').trim().toUpperCase()
     const status = String(body.status || 'active')
     const expertise = Array.isArray(body.expertise) ? body.expertise.map(String).map((v: string) => v.trim()).filter(Boolean) : []
-    if (!/^\S+@\S+\.\S+$/.test(email) || fullName.length < 2) return reply({ error: 'Valid trainer name and email are required.' }, 400)
+    const redirectTo = body.redirect_to ? String(body.redirect_to) : undefined
+    if (!/^\S+@\S+\.\S+$/.test(email)) return reply({ error: 'A valid email address is required.' }, 400)
+    if (fullName.length < 2 || fullName.length > 120) return reply({ error: 'Full name must contain 2-120 characters.' }, 400)
+    if (phone) {
+      const phoneDigits = phone.replace(/\D/g, '')
+      if (!/^\+?[0-9 ()-]+$/.test(phone) || phoneDigits.length < 7 || phoneDigits.length > 15) {
+        return reply({ error: 'Phone number must contain 7-15 digits and may use a leading +, spaces, hyphens or parentheses.' }, 400)
+      }
+    }
     if (!/^[A-Z0-9_-]{2,24}$/.test(code)) return reply({ error: 'Trainer code must use 2-24 letters, numbers, hyphens or underscores.' }, 400)
     if (!['invited','active','on_leave','inactive','archived'].includes(status)) return reply({ error: 'Invalid trainer status.' }, 400)
 
@@ -59,7 +75,10 @@ Deno.serve(async (request) => {
       if (existing.error) throw existing.error
       let authUserId = existing.data?.auth_user_id || null
       if (!authUserId) {
-        const invited = await admin.auth.admin.inviteUserByEmail(email, { data: { full_name: fullName, platform_role: 'seedlore_trainer' } })
+        const invited = await admin.auth.admin.inviteUserByEmail(email, {
+          data: { full_name: fullName, platform_role: 'seedlore_trainer' },
+          redirectTo,
+        })
         if (invited.error) throw invited.error
         authUserId = invited.data.user?.id || null
         invitationSent = true

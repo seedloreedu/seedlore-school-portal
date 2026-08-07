@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext'
 import { Badge, Button, Empty, Field, Loading, Modal, Notice } from './UI'
 import { roleLabels } from '../lib/format'
 
-const schoolRoles = ['school_management', 'school_teacher', 'committee_viewer']
+const schoolRoles = ['school_teacher']
 
 export default function AccessAssignmentModal({ profile, onClose, onSaved }) {
   const { schools, schoolId: currentSchoolId, profileId: actorProfileId } = useAuth()
@@ -197,6 +197,13 @@ export default function AccessAssignmentModal({ profile, onClose, onSaved }) {
         if (batchResult.error) {
           setError(batchResult.error.message); setSaving(false); return
         }
+      }
+    }
+
+    if (profile.invited_role) {
+      const profileResult = await supabase.from('profiles').update({ invited_role: null }).eq('id', profile.id)
+      if (profileResult.error) {
+        setError(profileResult.error.message); setSaving(false); return
       }
     }
 

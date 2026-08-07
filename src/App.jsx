@@ -1,21 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Database, Eye, EyeOff, LoaderCircle, LockKeyhole, ShieldCheck } from 'lucide-react'
+import { ArrowRight, BookOpenCheck, Database, KeyRound, ListChecks, Mail } from 'lucide-react'
 import AppShell from './components/AppShell'
 import { Button, Loading, Notice } from './components/UI'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { isSupabaseConfigured } from './lib/supabase'
+import { isSupabaseConfigured, supabase } from './lib/supabase'
 import DashboardPage from './pages/DashboardPage'
 import { BatchesPage, DeliveryPage, NominationsPage, PeoplePage, SchoolsPage, StudentsPage } from './pages/ResourcePages'
 import { ActionCenterPage, CertificatesPage, DevelopmentPage, TrainerCalendarPage, TrainersPage } from './pages/AdvancedPages'
-
-const demoAccounts = [
-  ['Super Admin','superadmin@seedlore.demo'],
-  ['Seedlore Admin','admin@seedlore.demo'],
-  ['Trainer','trainer1@seedlore.demo'],
-  ['School Management','management.patha@school.demo'],
-  ['School Teacher','teacher1.patha@school.demo'],
-  ['Committee Viewer','committee.patha@school.demo'],
-]
 
 function ConfigurationRequired() {
   return <div className="setup-page"><div className="setup-card"><div className="setup-icon"><Database size={31}/></div>
@@ -28,17 +19,56 @@ function ConfigurationRequired() {
 
 function LoginPage() {
   const { signIn } = useAuth()
-  const [email, setEmail] = useState('superadmin@seedlore.demo')
-  const [password, setPassword] = useState('testsuperbase')
-  const [visible, setVisible] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [passwordMode, setPasswordMode] = useState(false)
+  const [password, setPassword] = useState('')
+  const [passwordBusy, setPasswordBusy] = useState(false)
+  const [passwordError, setPasswordError] = useState('')
+  const [otpEmail, setOtpEmail] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [otpSent, setOtpSent] = useState(false)
+  const [otpBusy, setOtpBusy] = useState(false)
+  const [otpError, setOtpError] = useState('')
+  const [otpMessage, setOtpMessage] = useState('')
 
-  const submit = async (event) => {
-    event.preventDefault(); setBusy(true); setError('')
-    const result = await signIn(email.trim(), password)
-    if (result.error) setError(result.error.message)
-    setBusy(false)
+  const sendOtp = async (event) => {
+    event.preventDefault(); setOtpBusy(true); setOtpError(''); setOtpMessage('')
+    const normalizedEmail = otpEmail.trim().toLowerCase()
+    const { error } = await supabase.auth.signInWithOtp({
+      email: normalizedEmail,
+      options: { shouldCreateUser: false },
+    })
+    if (error) setOtpError(error.message)
+    else {
+      setOtpEmail(normalizedEmail)
+      setOtpSent(true)
+      setOtpMessage('A one-time code was sent to your registered email address.')
+    }
+    setOtpBusy(false)
+  }
+
+  const verifyOtp = async (event) => {
+    event.preventDefault(); setOtpBusy(true); setOtpError('')
+    const { error } = await supabase.auth.verifyOtp({
+      email: otpEmail,
+      token: otpCode.trim(),
+      type: 'email',
+    })
+    if (error) setOtpError(error.message)
+    setOtpBusy(false)
+  }
+
+  const passwordSignIn = async (event) => {
+    event.preventDefault(); setPasswordBusy(true); setPasswordError('')
+    const result = await signIn(otpEmail.trim().toLowerCase(), password)
+    if (result.error) setPasswordError('Email or password could not be verified.')
+    else {
+      const accessResult = await supabase.rpc('my_password_access_status')
+      if (accessResult.error || !accessResult.data?.password_login_enabled) {
+        await supabase.auth.signOut()
+        setPasswordError('Email or password could not be verified.')
+      }
+    }
+    setPasswordBusy(false)
   }
 
   return <div className="login-page">
@@ -47,27 +77,106 @@ function LoginPage() {
       <div className="story-content"><span className="story-kicker">BETTER PROGRAMMES. CLEARER PROGRESS.</span>
         <h1>One workspace for every school partnership.</h1>
         <p>Plan batches, manage nominations, track live delivery and share the progress that matters.</p>
-        <div className="story-proof"><div><ShieldCheck size={21}/><span><b>Role-aware by design</b><small>Every user sees only what they are allowed to access.</small></span></div>
-          <div><Database size={21}/><span><b>Live operational data</b><small>Dashboard metrics come directly from your Supabase workflows.</small></span></div></div>
+        <div className="story-proof"><div><BookOpenCheck size={21}/><span><b>Complete programme overview</b><small>Track batches, students, sessions and courses from one workspace.</small></span></div>
+          <div><ListChecks size={21}/><span><b>Priorities made visible</b><small>See pending actions, delivery progress and upcoming milestones at a glance.</small></span></div></div>
       </div>
       <small className="login-footnote">Seedlore Education | Schools Programme Operations</small>
     </section>
-    <section className="login-form-side"><form className="login-card" onSubmit={submit}>
-      <div className="login-card-head"><span className="eyebrow">WELCOME BACK</span><h2>Sign in to your portal</h2><p>Use an invited school or Seedlore account.</p></div>
-      <label className="field"><span>Demo role</span><select value={email} onChange={(e)=>setEmail(e.target.value)}>
-        {demoAccounts.map(([label,value])=><option key={value} value={value}>{label} - {value}</option>)}</select></label>
-      <label className="field"><span>Email address</span><input type="email" value={email} onChange={(e)=>setEmail(e.target.value)} required/></label>
-      <label className="field"><span>Password</span><div className="password-input"><input type={visible?'text':'password'} value={password} onChange={(e)=>setPassword(e.target.value)} required/>
-        <button type="button" onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>
-      {error && <Notice tone="danger">{error}</Notice>}
-      <Button type="submit" className="login-submit" disabled={busy}>{busy?<><LoaderCircle className="spin" size={17}/>Signing in...</>:<>Sign in <ArrowRight size={17}/></>}</Button>
-      <div className="login-security"><LockKeyhole size={14}/>Protected by Supabase Authentication and row-level security.</div>
-    </form></section>
+    <section className="login-form-side"><div className="login-card">
+      <div className="login-card-head"><span className="eyebrow">WELCOME BACK</span><h2>Sign in to your portal</h2></div>
+      {!passwordMode ? <form className="login-method otp-login" onSubmit={otpSent ? verifyOtp : sendOtp}>
+        <label className="field"><span>Email address</span><input type="email" value={otpEmail}
+          onChange={(event)=>setOtpEmail(event.target.value)} disabled={otpSent} autoComplete="email" required/></label>
+        {otpSent && <label className="field"><span>One-time code</span><input value={otpCode}
+          onChange={(event)=>setOtpCode(event.target.value.replace(/[^0-9]/g,''))} inputMode="numeric"
+          autoComplete="one-time-code" minLength="6" maxLength="10" pattern="[0-9]{6,10}" required/></label>}
+        {otpMessage && <Notice tone="success">{otpMessage}</Notice>}
+        {otpError && <Notice tone="danger">{otpError}</Notice>}
+        <Button type="submit" className="login-submit" icon={otpSent ? ArrowRight : Mail} disabled={otpBusy}>
+          {otpBusy ? 'Please wait...' : otpSent ? 'Verify code' : 'Send login code'}</Button>
+        {otpSent && <button className="otp-change-email" type="button" onClick={()=>{
+          setOtpSent(false);setOtpCode('');setOtpMessage('');setOtpError('')
+        }}>Use a different email</button>}
+        {!otpSent && <button className="otp-change-email" type="button" onClick={()=>{
+          setPasswordMode(true);setOtpError('');setOtpMessage('')
+        }}>Use password instead</button>}
+      </form> : <form className="login-method password-login" onSubmit={passwordSignIn}>
+        <label className="field"><span>Email address</span><input type="email" value={otpEmail}
+          onChange={(event)=>setOtpEmail(event.target.value)} autoComplete="email" required/></label>
+        <label className="field"><span>Password</span><input type="password" value={password}
+          onChange={(event)=>setPassword(event.target.value)} autoComplete="current-password" required/></label>
+        {passwordError && <Notice tone="danger">{passwordError}</Notice>}
+        <Button type="submit" className="login-submit" icon={KeyRound} disabled={passwordBusy}>
+          {passwordBusy ? 'Signing in...' : 'Sign in with password'}</Button>
+        <button className="otp-change-email" type="button" onClick={()=>{
+          setPasswordMode(false);setPassword('');setPasswordError('')
+        }}>Use email code instead</button>
+      </form>}
+    </div></section>
   </div>
 }
 
+function PasswordChangeRequired() {
+  const { refreshPortal, signOut } = useAuth()
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async (event) => {
+    event.preventDefault(); setError('')
+    const strong = password.length >= 12
+      && /[a-z]/.test(password)
+      && /[A-Z]/.test(password)
+      && /[0-9]/.test(password)
+      && /[^A-Za-z0-9]/.test(password)
+    if (!strong) {
+      setError('Use at least 12 characters with uppercase, lowercase, a number and a symbol.')
+      return
+    }
+    if (password !== confirmation) {
+      setError('The passwords do not match.')
+      return
+    }
+
+    setBusy(true)
+    const updateResult = await supabase.auth.updateUser({ password })
+    if (updateResult.error) {
+      setError(updateResult.error.message)
+      setBusy(false)
+      return
+    }
+    const completionResult = await supabase.rpc('complete_password_setup')
+    if (completionResult.error) {
+      setError('Password changed, but setup could not be completed: ' + completionResult.error.message)
+      setBusy(false)
+      return
+    }
+    await refreshPortal()
+    setBusy(false)
+  }
+
+  return <div className="setup-page"><div className="setup-card password-change-card">
+    <div className="setup-icon"><KeyRound size={31}/></div>
+    <span className="eyebrow">PASSWORD SETUP REQUIRED</span>
+    <h1>Choose your permanent password</h1>
+    <p>Your temporary password must be replaced before opening the portal.</p>
+    <form className="form-grid" onSubmit={submit}>
+      <label className="field span"><span>New password</span><input type="password" value={password}
+        onChange={(event)=>setPassword(event.target.value)} autoComplete="new-password" required/></label>
+      <label className="field span"><span>Confirm new password</span><input type="password" value={confirmation}
+        onChange={(event)=>setConfirmation(event.target.value)} autoComplete="new-password" required/></label>
+      {error && <div className="span"><Notice tone="danger">{error}</Notice></div>}
+      <div className="form-actions span">
+        <Button type="button" variant="secondary" onClick={signOut}>Sign out</Button>
+        <Button type="submit" icon={KeyRound} disabled={busy}>{busy ? 'Saving...' : 'Save password'}</Button>
+      </div>
+    </form>
+  </div></div>
+}
+
 function Portal() {
-  const { session, loading, error } = useAuth()
+  const { session, loading, error, mustChangePassword } = useAuth()
   const initial = window.location.hash.replace('#/','') || 'dashboard'
   const [page, setPage] = useState(initial)
   useEffect(() => {
@@ -80,6 +189,7 @@ function Portal() {
   if (!session) return <LoginPage/>
   if (error) return <div className="full-loader"><div className="setup-card"><Notice tone="danger">{error}</Notice>
     <Button variant="secondary" onClick={()=>location.reload()}>Try again</Button></div></div>
+  if (mustChangePassword) return <PasswordChangeRequired/>
 
   const pages = {
     dashboard:<DashboardPage/>, schools:<SchoolsPage/>, people:<PeoplePage/>, batches:<BatchesPage/>,

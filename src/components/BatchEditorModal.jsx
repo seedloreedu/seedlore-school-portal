@@ -29,40 +29,45 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
       setLoading(true); setError('')
       const [classResult, courseResult, projectResult, teacherResult, trainerResult] = await Promise.all([
         supabase.from('school_classes')
-          .select('id,grade,section,display_name,academic_period_id,academic_periods(academic_year,term_name)')
-          .eq('school_id', schoolId).eq('is_active', true).order('grade'),
-        supabase.from('courses').select('id,course_code,name').eq('is_active', true).order('name'),
+          .select('id,grade,section,display_name,academic_period_id,is_active,academic_periods(academic_year,term_name)')
+          .eq('school_id', schoolId).order('grade'),
+        supabase.from('courses').select('id,course_code,name,is_active').order('name'),
         supabase.from('projects').select('id,course_id,project_code,name,sequence_number,is_required').eq('is_active', true).order('sequence_number'),
         supabase.from('school_memberships')
-          .select('id,profiles(full_name),teacher_class_assignments(class_id,ended_at)')
+          .select('id,profiles!school_memberships_profile_id_fkey(full_name),teacher_class_assignments(class_id,ended_at)')
           .eq('school_id', schoolId).eq('role', 'school_teacher').eq('status', 'active').is('ended_at', null),
         supabase.from('trainer_school_assignments')
           .select('trainers(profile_id,status,profiles!trainers_profile_id_fkey(full_name,status))')
           .eq('school_id',schoolId).eq('status','active').is('ended_at',null),
       ])
-      const loadError = classResult.error || courseResult.error || projectResult.error || teacherResult.error || trainerResult.error
-      if (loadError) setError(loadError.message)
-      else {
-        setClasses(classResult.data || [])
-        setCourses(courseResult.data || [])
-        setProjects(projectResult.data || [])
-        setTeacherMemberships(teacherResult.data || [])
-        setTrainers((trainerResult.data || []).map((item) => item.trainers).filter((item) =>
-          item && ['active','invited','on_leave'].includes(item.status) && ['active','invited'].includes(item.profiles?.status)))
-        if (!batch) {
-          const firstClass = classResult.data?.[0]
-          const firstCourse = courseResult.data?.[0]
-          if (firstClass) setClassId(firstClass.id)
-          if (firstCourse) {
-            setCourseId(firstCourse.id)
-            setSelectedProjects((projectResult.data || []).filter((project) => project.course_id === firstCourse.id).map((project) => project.id))
-          }
+      const classRows = (classResult.data || []).filter((item) => item.is_active || item.id === batch?.class_id)
+      const courseRows = (courseResult.data || []).filter((item) => item.is_active || item.id === batch?.course_id)
+      const projectRows = projectResult.data || []
+
+      setClasses(classRows)
+      setCourses(courseRows)
+      setProjects(projectRows)
+      setTeacherMemberships(teacherResult.data || [])
+      setTrainers((trainerResult.data || []).map((item) => item.trainers).filter((item) =>
+        item && ['active','invited','on_leave'].includes(item.status) && ['active','invited'].includes(item.profiles?.status)))
+
+      const loadErrors = [classResult, courseResult, projectResult, teacherResult, trainerResult]
+        .map((result) => result.error?.message).filter(Boolean)
+      if (loadErrors.length) setError([...new Set(loadErrors)].join(' | '))
+
+      if (!batch) {
+        const firstClass = classRows[0]
+        const firstCourse = courseRows[0]
+        if (firstClass) setClassId(firstClass.id)
+        if (firstCourse) {
+          setCourseId(firstCourse.id)
+          setSelectedProjects(projectRows.filter((project) => project.course_id === firstCourse.id).map((project) => project.id))
         }
       }
       setLoading(false)
     }
     load()
-  }, [schoolId])
+  }, [schoolId, batch?.class_id, batch?.course_id])
 
   const selectedClass = classes.find((item) => item.id === classId)
   const eligibleTeachers = useMemo(() => teacherMemberships.filter((membership) =>

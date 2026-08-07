@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Archive, BookOpenCheck, Check, CheckCircle2, ClipboardCheck, Clock3, Edit3, Mail, MapPin, Phone, Plus,
-  RefreshCw, School, Send, Trash2, UserCheck, UserPlus, Users,
+  KeyRound, RefreshCw, School, Send, Trash2, UserCheck, UserPlus, Users,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import AccessAssignmentModal from '../components/AccessAssignmentModal'
 import SchoolEditorModal from '../components/SchoolEditorModal'
 import BatchEditorModal from '../components/BatchEditorModal'
-import InviteSchoolUserModal from '../components/InviteSchoolUserModal'
+import InvitePortalUserModal from '../components/InvitePortalUserModal'
+import PasswordAccessModal from '../components/PasswordAccessModal'
 import { Badge, Button, DataTable, Empty, Field, FilterBar, FilterField, Loading, Modal, Notice, PageHeader, Panel, Progress } from '../components/UI'
 import { formatDate, labelize, percent, roleLabels } from '../lib/format'
 
@@ -165,7 +166,8 @@ export function SchoolsPage() {
         <div><span>Academic year</span><b>{school.academic_year_label}</b></div>
         <div><span>Capacity</span><b>{school.expected_student_capacity}</b></div>
         <div><span>Start date</span><b>{formatDate(school.operational_start_date)}</b></div></div>
-      <footer className="school-card-footer"><div><span>{school.primary_contact_name || 'No primary contact'}</span><small>{school.primary_contact_email}</small></div>
+      <footer className="school-card-footer"><div><span title={school.primary_contact_name || ''}>{school.primary_contact_name || 'No primary contact'}</span>
+        {school.primary_contact_email && <small title={school.primary_contact_email}>{school.primary_contact_email}</small>}</div>
         <div className="card-actions"><Button variant="table" onClick={() => selectSchool(school.id)}>Select</Button>
           <Button variant="table" icon={Edit3} onClick={() => setEditor(school)}>Edit</Button>
           {isSuper && school.is_active && <Button variant="table" icon={Archive} onClick={() => archiveSchool(school)}>Archive</Button>}
@@ -176,7 +178,10 @@ export function SchoolsPage() {
 }
 
 export function PeoplePage() {
+  const { role: currentRole } = useAuth()
+  const isSuper = currentRole === 'seedlore_super_admin'
   const [selectedProfile, setSelectedProfile] = useState(null)
+  const [passwordProfile, setPasswordProfile] = useState(null)
   const [inviteOpen, setInviteOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [schoolFilter, setSchoolFilter] = useState('')
@@ -184,7 +189,9 @@ export function PeoplePage() {
   const [authFilter, setAuthFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const state = useRows(async () => {
-    const { data, error } = await supabase.from('profiles').select('*,platform_roles(role),school_memberships(id,school_id,profile_id,role,status,ended_at,schools(name,school_code))').order('full_name')
+    const { data, error } = await supabase.from('profiles').select(
+      '*,platform_roles:platform_roles!platform_roles_profile_id_fkey(role),school_memberships:school_memberships!school_memberships_profile_id_fkey(id,school_id,profile_id,role,status,ended_at,schools(name,school_code))'
+    ).order('full_name')
     if (error) throw error
     return data
   }, [])
@@ -199,7 +206,7 @@ export function PeoplePage() {
   }, [state.rows])
   const filteredPeople = useMemo(() => state.rows.filter((profile) => {
     const memberships = (profile.school_memberships || []).filter((item) => item.status === 'active' && !item.ended_at)
-    const roles = [...(profile.platform_roles || []).map((item) => item.role), ...memberships.map((item) => item.role)]
+    const roles = [...(profile.platform_roles || []).map((item) => item.role), ...memberships.map((item) => item.role), profile.invited_role].filter(Boolean)
     return (!search || [profile.full_name, profile.email, profile.phone_number].some((value) => contains(value, search)))
       && (!schoolFilter || memberships.some((item) => item.school_id === schoolFilter))
       && (!roleFilter || roles.includes(roleFilter))
@@ -214,19 +221,32 @@ export function PeoplePage() {
       const activeMemberships = (r.school_memberships || []).filter((item) => item.status === 'active' && !item.ended_at)
       return <div className="access-tags">{platformRole && <Badge>{roleLabels[platformRole]}</Badge>}
         {activeMemberships.map((item) => <Badge key={item.id}>{roleLabels[item.role]}</Badge>)}
-        {!platformRole && !activeMemberships.length && <Badge>unassigned</Badge>}</div>
+        {!platformRole && !activeMemberships.length && r.invited_role && <Badge>Invited {roleLabels[r.invited_role]}</Badge>}
+        {!platformRole && !activeMemberships.length && !r.invited_role && <Badge>unassigned</Badge>}</div>
     }},
-    { key: 'school', label: 'School', render: (r) => r.platform_roles?.length ? <span className="global-access">All schools</span>
+    { key: 'school', label: 'School', render: (r) => r.platform_roles?.some((item) => ['seedlore_super_admin','seedlore_admin'].includes(item.role)) ? <span className="global-access">All schools</span>
       : <div className="school-tags">{(r.school_memberships || []).filter((item) => item.status === 'active' && !item.ended_at)
-        .map((item) => <span key={item.id}>{item.schools?.name}</span>)}{!r.school_memberships?.some((item) => item.status === 'active' && !item.ended_at) && 'Not assigned'}</div> },
+        .map((item) => <span key={item.id}>{item.schools?.name}</span>)}
+        {!r.school_memberships?.some((item) => item.status === 'active' && !item.ended_at)
+          && (r.platform_roles?.some((item) => item.role === 'seedlore_trainer') ? 'Assign from Trainers' : 'Not assigned')}</div> },
     { key: 'auth', label: 'Auth', render: (r) => <span className={r.auth_user_id ? 'auth-linked' : 'auth-pending'}>{r.auth_user_id ? <CheckCircle2 size={15}/> : <Clock3 size={15}/>} {r.auth_user_id ? 'Linked' : 'Invite pending'}</span> },
     { key: 'status', label: 'Status', render: (r) => <Badge>{r.status}</Badge> },
-    { key: 'actions', label: '', render: (r) => <Button variant="table" icon={School}
-      onClick={(event) => { event.stopPropagation(); setSelectedProfile(r) }}>Manage school access</Button> },
+    { key: 'actions', label: '', render: (r) => {
+      const isTrainer = r.platform_roles?.some((item) => item.role === 'seedlore_trainer')
+      const isTeacher = (r.school_memberships || []).some((item) =>
+        item.role === 'school_teacher' && item.status === 'active' && !item.ended_at)
+      return <div className="row-actions">
+        {isTrainer ? <span className="cell-sub">Use Trainers → Assign</span>
+          : <Button variant="table" icon={School}
+            onClick={(event) => { event.stopPropagation(); setSelectedProfile(r) }}>Manage school access</Button>}
+        {isSuper && (isTeacher || isTrainer) && <Button variant="secondary" icon={KeyRound}
+          onClick={(event) => { event.stopPropagation(); setPasswordProfile(r) }}>Password access</Button>}
+      </div>
+    } },
   ]
   return <>
     <PageHeader eyebrow="IDENTITY & ACCESS" title="People and access" description="Invite school users, assign roles, and configure school, class and batch access."
-      actions={<><Button icon={UserPlus} onClick={() => setInviteOpen(true)}>Invite school user</Button>
+      actions={<>{isSuper && <Button icon={UserPlus} onClick={() => setInviteOpen(true)}>Invite teacher or trainer</Button>}
         <Button variant="secondary" icon={RefreshCw} onClick={state.refresh}>Refresh</Button></>} />
     <ErrorLine error={state.error}/>
     <div className="stats-strip"><div><Users/><span><b>{state.rows.length}</b> Profiles</span></div>
@@ -242,7 +262,9 @@ export function PeoplePage() {
     <Panel><DataTable columns={columns} rows={filteredPeople} emptyTitle={state.rows.length ? 'No profiles match these filters' : 'No profiles found'}/></Panel>
     {selectedProfile && <AccessAssignmentModal profile={selectedProfile} onClose={() => setSelectedProfile(null)}
       onSaved={state.refresh}/>}
-    {inviteOpen && <InviteSchoolUserModal onClose={() => setInviteOpen(false)} onSaved={state.refresh}/>}
+    {passwordProfile && <PasswordAccessModal profile={passwordProfile}
+      onClose={() => setPasswordProfile(null)} onSaved={state.refresh}/>}
+    {inviteOpen && <InvitePortalUserModal onClose={() => setInviteOpen(false)} onSaved={state.refresh}/>}
   </>
 }
 

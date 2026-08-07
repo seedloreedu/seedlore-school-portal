@@ -37,24 +37,31 @@ export default function DashboardPage() {
   const [dateTo, setDateTo] = useState('')
   const [academicPeriods, setAcademicPeriods] = useState([])
   const [batchOptions, setBatchOptions] = useState([])
+  const [lastRefreshedAt, setLastRefreshedAt] = useState(null)
 
-  const load = async ({ batch = batchId, updateBatchOptions = !batch } = {}) => {
+  const load = async ({ batch = batchId, updateBatchOptions = !batch, manual = false } = {}) => {
     if (!schoolId) return
     setLoading(true); setError('')
-    const result = await supabase.rpc('school_dashboard', {
-      p_school_id: schoolId,
-      p_academic_period_id: academicPeriodId || null,
-      p_grade: grade ? Number(grade) : null,
-      p_batch_id: batch || null,
-      p_date_from: dateFrom || null,
-      p_date_to: dateTo || null,
-    })
-    if (result.error) setError(result.error.message)
-    else {
-      setData(result.data)
-      if (updateBatchOptions) setBatchOptions(result.data?.batches || [])
+    try {
+      const result = await supabase.rpc('school_dashboard', {
+        p_school_id: schoolId,
+        p_academic_period_id: academicPeriodId || null,
+        p_grade: grade ? Number(grade) : null,
+        p_batch_id: batch || null,
+        p_date_from: dateFrom || null,
+        p_date_to: dateTo || null,
+      })
+      if (result.error) setError(result.error.message)
+      else {
+        setData(result.data)
+        if (updateBatchOptions) setBatchOptions(result.data?.batches || [])
+        if (manual) setLastRefreshedAt(new Date())
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Dashboard refresh failed.')
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   useEffect(() => {
@@ -77,6 +84,13 @@ export default function DashboardPage() {
   const recentSessions = useMemo(() =>
     [...(data?.sessions || [])].sort((a,b) => new Date(b.planned_starts_at) - new Date(a.planned_starts_at)).slice(0, 7),
   [data])
+  const printFilters = [
+    academicPeriodId && `Period: ${academicPeriods.find(p=>p.id===academicPeriodId)?.academic_year || 'Selected period'}`,
+    grade && `Class: ${grade}`,
+    batchId && `Batch: ${batchOptions.find(b=>b.id===batchId)?.code || 'Selected batch'}`,
+    dateFrom && `From: ${formatDate(dateFrom)}`,
+    dateTo && `To: ${formatDate(dateTo)}`,
+  ].filter(Boolean)
   const clearFilters = () => { setGrade(''); setBatchId(''); setAcademicPeriodId(''); setDateFrom(''); setDateTo('') }
 
   if (!schoolId) return <Empty title={isGlobalAdmin ? 'No active schools available' : 'No active school membership'}
@@ -86,13 +100,15 @@ export default function DashboardPage() {
   return <div className="dashboard-print">
     <div className="print-only print-report-head"><b>Seedlore Schools Portal</b>
       <h1>{data?.school?.name} - progress dashboard</h1>
-      <p>Filters: {academicPeriods.find(p=>p.id===academicPeriodId)?.academic_year||'All periods'} - {grade?'Class '+grade:'All grades'} - {batchOptions.find(b=>b.id===batchId)?.code||'All batches'} - {dateFrom||'Any date'} to {dateTo||'Any date'}</p>
+      <p>{printFilters.length ? `Active filters: ${printFilters.join(' | ')}` : 'Scope: All dashboard data'}</p>
       <small>Generated {new Date().toLocaleString()}</small>
     </div>
     <PageHeader eyebrow="SCHOOL PROGRESS OVERVIEW" title={data?.school?.name || schools.find((s) => s.id === schoolId)?.name || 'Dashboard'}
-      description="Program delivery, participation and learning progress in one operational view."
+      description={'Program delivery, participation and learning progress in one operational view.' + (lastRefreshedAt ? ` Last refreshed at ${lastRefreshedAt.toLocaleTimeString()}.` : '')}
       actions={<><Button variant="secondary" icon={Printer} onClick={()=>window.print()}>Download PDF</Button>
-        <Button variant="secondary" icon={RefreshCw} onClick={() => load()}>Refresh</Button></>} />
+        <Button variant="secondary" icon={RefreshCw} onClick={() => load({ manual: true })} disabled={loading}>
+          {loading ? 'Refreshing...' : 'Refresh'}
+        </Button></>} />
     {error && <div className="notice danger"><AlertCircle size={18}/>{error}</div>}
     <FilterBar count={batches.length} onClear={clearFilters}>
       <FilterField label="Academic period"><select value={academicPeriodId} onChange={(event) => setAcademicPeriodId(event.target.value)}><option value="">All periods</option>{academicPeriods.map((period) => <option key={period.id} value={period.id}>{period.academic_year} - {period.term_name}{period.is_current ? ' (current)' : ''}</option>)}</select></FilterField>

@@ -4,6 +4,15 @@ import { supabase } from '../lib/supabase'
 const AuthContext = createContext(null)
 const platformPriority = ['seedlore_super_admin', 'seedlore_admin', 'seedlore_trainer']
 const globalRoles = ['seedlore_super_admin', 'seedlore_admin']
+const isExpiredJwt = (error) => /jwt\s+expired|token\s+expired/i.test(error?.message || '')
+let sessionRefreshPromise = null
+
+const refreshExpiredSession = () => {
+  if (!sessionRefreshPromise) {
+    sessionRefreshPromise = supabase.auth.refreshSession().finally(() => { sessionRefreshPromise = null })
+  }
+  return sessionRefreshPromise
+}
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
@@ -13,21 +22,44 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [schoolError, setSchoolError] = useState('')
+  const [passwordLoginEnabled, setPasswordLoginEnabled] = useState(false)
+  const [mustChangePassword, setMustChangePassword] = useState(false)
 
   const loadPortal = async (nextSession, quiet = false) => {
     if (!nextSession) {
-      setPortal(null); setSchools([]); setSchoolId(''); setLoading(false); return
+      setPortal(null); setSchools([]); setSchoolId('')
+      setPasswordLoginEnabled(false); setMustChangePassword(false)
+      setLoading(false); return
     }
     if (!quiet) setLoading(true)
     setError(''); setSchoolError('')
 
-    const { data, error: contextError } = await supabase.rpc('my_portal_context')
+    let contextResult = await supabase.rpc('my_portal_context')
+    if (isExpiredJwt(contextResult.error)) {
+      const { data: refreshData, error: refreshError } = await refreshExpiredSession()
+      if (refreshError || !refreshData.session) {
+        await supabase.auth.signOut({ scope: 'local' })
+        setSession(null); setError(''); setLoading(false); return
+      }
+      nextSession = refreshData.session
+      setSession(nextSession)
+      contextResult = await supabase.rpc('my_portal_context')
+    }
+
+    const { data, error: contextError } = contextResult
     if (contextError || !data) {
       setError(contextError?.message || 'No active portal profile is linked to this account.')
       setLoading(false); return
     }
 
     setPortal(data)
+    const passwordResult = await supabase.rpc('my_password_access_status')
+    if (passwordResult.error) {
+      setError('Password access settings could not be loaded: ' + passwordResult.error.message)
+      setLoading(false); return
+    }
+    setPasswordLoginEnabled(Boolean(passwordResult.data.password_login_enabled))
+    setMustChangePassword(Boolean(passwordResult.data.must_change_password))
     const platformRoles = data.platform_roles || []
     const isGlobal = platformRoles.some((role) => globalRoles.includes(role))
     let available = (data.school_memberships || [])
@@ -100,6 +132,7 @@ export function AuthProvider({ children }) {
 
   const value = {
     session, portal, schools, schoolId, selectSchool, role, isGlobalAdmin,
+    passwordLoginEnabled, mustChangePassword,
     loading, error, schoolError, profileId: portal?.profile_id,
     signIn: (email, password) => supabase.auth.signInWithPassword({ email, password }),
     signOut: () => supabase.auth.signOut(),

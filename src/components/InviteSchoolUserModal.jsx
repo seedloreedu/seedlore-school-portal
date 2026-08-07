@@ -5,6 +5,8 @@ import { useAuth } from '../context/AuthContext'
 import { Button, Field, Modal, Notice } from './UI'
 import { roleLabels } from '../lib/format'
 
+const phonePattern = /^\+?[0-9 ()-]+$/
+
 export default function InviteSchoolUserModal({ onClose, onSaved }) {
   const { schools, schoolId } = useAuth()
   const [saving, setSaving] = useState(false)
@@ -12,20 +14,34 @@ export default function InviteSchoolUserModal({ onClose, onSaved }) {
   const [result, setResult] = useState(null)
 
   const submit = async (event) => {
-    event.preventDefault(); setSaving(true); setError(''); setResult(null)
+    event.preventDefault(); setError(''); setResult(null)
     const values = Object.fromEntries(new FormData(event.currentTarget))
+    const phoneNumber = values.phone_number.trim()
+    const phoneDigits = phoneNumber.replace(/\D/g, '')
+    if (phoneNumber && (!phonePattern.test(phoneNumber) || phoneDigits.length < 7 || phoneDigits.length > 15)) {
+      setError('Phone number must contain 7-15 digits and may use a leading +, spaces, hyphens or parentheses.'); return
+    }
+    setSaving(true)
     const response = await supabase.functions.invoke('invite-school-user', {
       body: {
         email: values.email.trim().toLowerCase(),
         full_name: values.full_name.trim(),
-        phone_number: values.phone_number.trim() || null,
+        phone_number: phoneNumber || null,
         school_id: values.school_id,
         role: values.role,
         redirect_to: window.location.origin,
       },
     })
-    if (response.error) setError(response.error.message)
-    else if (response.data?.error) setError(response.data.error)
+    let responseError = response.data?.error || ''
+    if (!responseError && response.error?.context?.clone) {
+      try {
+        const errorBody = await response.error.context.clone().json()
+        responseError = errorBody?.error || ''
+      } catch {
+        responseError = ''
+      }
+    }
+    if (response.error || responseError) setError(responseError || response.error.message)
     else {
       setResult(response.data)
       await onSaved()
@@ -37,7 +53,9 @@ export default function InviteSchoolUserModal({ onClose, onSaved }) {
     {!result ? <form className="form-grid" onSubmit={submit}>
       <Field label="Full name" span><input name="full_name" required minLength="2"/></Field>
       <Field label="Email address" span><input name="email" type="email" required/></Field>
-      <Field label="Phone number" span><input name="phone_number" placeholder="+91..."/></Field>
+      <Field label="Phone number" hint="7-15 digits; +, spaces, hyphens and parentheses are allowed" span><input name="phone_number"
+        type="tel" inputMode="tel" autoComplete="tel" maxLength="20" pattern="\+?[0-9 ()-]{7,20}"
+        title="Enter 7-15 digits; a leading +, spaces, hyphens and parentheses are allowed." placeholder="+91 98765 43210"/></Field>
       <Field label="School" span><select name="school_id" required defaultValue={schoolId}>
         <option value="">Select school</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
       </select></Field>

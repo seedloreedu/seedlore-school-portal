@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import {
   Award, BarChart3, Bell, BellRing, BookOpenCheck, CalendarClock, CalendarDays, ChevronDown, ClipboardPlus, GraduationCap,
-  LayoutDashboard, LogOut, Menu, School, Settings, ShieldCheck, UserRoundCog, Users, X,
+  ClipboardList, LayoutDashboard, LogOut, Menu, School, ShieldCheck, UserRoundCog, Users, X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { roleLabels } from '../lib/format'
+import SchoolSummaryDrawer from './SchoolSummaryDrawer'
 
 const allNav = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: 'all' },
@@ -24,6 +25,7 @@ const allNav = [
 export default function AppShell({ page, onNavigate, children }) {
   const { portal, schools, schoolId, selectSchool, role, isGlobalAdmin, schoolError, signOut } = useAuth()
   const [open, setOpen] = useState(false)
+  const [summaryOpen, setSummaryOpen] = useState(false)
   const nav = allNav.filter((item) => item.roles === 'all' || item.roles.includes(role))
   useEffect(() => { if (!nav.some((item) => item.id === page)) onNavigate('dashboard') }, [role])
 
@@ -53,9 +55,12 @@ export default function AppShell({ page, onNavigate, children }) {
           {schools.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select><ChevronDown size={15}/></div>
         <div className="top-actions"><button className="icon-button" onClick={()=>onNavigate('actions')}><Bell size={19}/><span className="notification-dot"/></button>
-          <button className="icon-button"><Settings size={19}/></button></div>
+          <button className="icon-button" type="button" onClick={()=>setSummaryOpen(true)}
+            title="Selected school quick summary" aria-label="Open selected school quick summary" aria-expanded={summaryOpen}>
+            <ClipboardList size={19}/></button></div>
       </header>
       <div className="content">{schoolError && <div className="school-error-banner">{schoolError}</div>}{children}</div>
     </main>
+    <SchoolSummaryDrawer open={summaryOpen} schoolId={schoolId} onClose={()=>setSummaryOpen(false)}/>
   </div>
 }

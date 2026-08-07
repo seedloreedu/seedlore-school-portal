@@ -72,12 +72,15 @@ administration and school assignment, certificate tracking, student development
 observations, the action centre, restricted student-outcome reporting and calendar
 conflict support.
 
-## Deploy the secure invitation function
+## Deploy the secure invitation functions
 
-The Invite school user button requires the included Edge Function:
+The invitation and trainer-management buttons require the included Edge Functions:
 
 ~~~text
 supabase/functions/invite-school-user/index.ts
+supabase/functions/invite-portal-user/index.ts
+supabase/functions/manage-trainer/index.ts
+supabase/functions/manage-password-access/index.ts
 ~~~
 
 Using the Supabase CLI:
@@ -86,7 +89,9 @@ Using the Supabase CLI:
 supabase login
 supabase link --project-ref uqidwotiiapdxhoqeldc
 supabase functions deploy invite-school-user
+supabase functions deploy invite-portal-user
 supabase functions deploy manage-trainer
+supabase functions deploy manage-password-access
 ~~~
 
 The hosted Edge Function receives SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from Supabase. Never put that service-role key in .env.local or any VITE variable.
@@ -94,12 +99,26 @@ The hosted Edge Function receives SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY fro
 After deployment, Admin and Super Admin can invite school users. Super Admin can create
 and maintain trainer identities; Admin and Super Admin can assign trainers to schools.
 
+The unified invitation and exceptional-password workflows require these migrations:
+
+~~~text
+supabase/migrations/202608070002_portal_invitation_roles.sql
+supabase/migrations/202608080003_exception_password_access.sql
+~~~
+
+## Email OTP sign-in
+
+The login page uses invited-user email OTP by default.
+In Supabase Authentication -> Email Templates -> Magic Link, include the token variable
+{{ .Token }} so the email contains the code that the portal verifies. Keep automatic
+user creation disabled in the application; only users invited by Super Admin may request
+a working OTP. Configure custom SMTP before production. Super Admin may exceptionally
+enable password login for an active School Teacher or Seedlore Trainer from People &
+access. A generated temporary password must be replaced on first login.
+
 The Dashboard Download PDF button uses the browser print dialog. Select Save as PDF to
 export exactly the current school and filter selection.
 
-## Demo sign-in
-
-The current demo password is testsuperbase.
 
 Before production:
 

@@ -7,20 +7,29 @@ import { formatDate, labelize } from '../lib/format'
 
 const contains=(v,q)=>String(v||'').toLowerCase().includes(q.trim().toLowerCase())
 const one=(v)=>Array.isArray(v)?v[0]:v
+const phonePattern=/^\+?[0-9 ()-]+$/
 
 function TrainerEditor({trainer,onClose,onSaved}){
   const [saving,setSaving]=useState(false),[error,setError]=useState('')
   const submit=async(e)=>{
     e.preventDefault();setSaving(true);setError('')
     const v=Object.fromEntries(new FormData(e.currentTarget))
+    const phoneNumber=v.phone_number.trim(),phoneDigits=phoneNumber.replace(/\D/g,'')
+    if(phoneNumber&&(!phonePattern.test(phoneNumber)||phoneDigits.length<7||phoneDigits.length>15)){
+      setError('Phone number must contain 7-15 digits and may use a leading +, spaces, hyphens and parentheses.');setSaving(false);return
+    }
     const r=await supabase.functions.invoke('manage-trainer',{body:{
       trainer_id:trainer?.id,email:v.email,full_name:v.full_name,
-      phone_number:v.phone_number,trainer_code:v.trainer_code,
+      phone_number:phoneNumber||null,trainer_code:v.trainer_code,
       expertise:v.expertise.split(',').map(x=>x.trim()).filter(Boolean),
       qualifications:v.qualifications,availability_notes:v.availability_notes,
-      joining_date:v.joining_date||null,status:v.status
+      joining_date:v.joining_date||null,status:v.status,redirect_to:window.location.origin
     }})
-    if(r.error||r.data?.error)setError(r.data?.error||r.error.message)
+    let responseError=r.data?.error||''
+    if(!responseError&&r.error?.context?.clone){
+      try{const errorBody=await r.error.context.clone().json();responseError=errorBody?.error||''}catch{responseError=''}
+    }
+    if(r.error||responseError)setError(responseError||r.error.message)
     else onSaved()
     setSaving(false)
   }
@@ -28,7 +37,9 @@ function TrainerEditor({trainer,onClose,onSaved}){
     <form className="form-grid" onSubmit={submit}>
       <Field label="Full name"><input name="full_name" required defaultValue={trainer?.profiles?.full_name}/></Field>
       <Field label="Email"><input name="email" type="email" required defaultValue={trainer?.profiles?.email}/></Field>
-      <Field label="Phone"><input name="phone_number" defaultValue={trainer?.profiles?.phone_number}/></Field>
+      <Field label="Phone"><input name="phone_number" type="tel" inputMode="tel" autoComplete="tel" maxLength="20"
+        pattern="\+?[0-9 ()-]{7,20}" title="Enter 7-15 digits; a leading +, spaces, hyphens and parentheses are allowed."
+        defaultValue={trainer?.profiles?.phone_number}/></Field>
       <Field label="Trainer code"><input name="trainer_code" required defaultValue={trainer?.trainer_code}/></Field>
       <Field label="Status"><select name="status" defaultValue={trainer?.status||'active'}>
         {['invited','active','on_leave','inactive','archived'].map(x=><option key={x} value={x}>{labelize(x)}</option>)}
@@ -53,7 +64,11 @@ function TrainerSchools({trainer,schools,profileId,onClose,onSaved}){
       status:selected.includes(s.id)?'active':'inactive',
       ended_at:selected.includes(s.id)?null:new Date().toISOString(),assigned_by:profileId}))
     const r=await supabase.from('trainer_school_assignments').upsert(rows,{onConflict:'trainer_id,school_id'})
-    if(r.error)setError(r.error.message);else onSaved()
+    if(r.error)setError(r.error.message)
+    else if(selected.length){
+      const profileResult=await supabase.from('profiles').update({invited_role:null}).eq('id',trainer.profile_id)
+      if(profileResult.error)setError(profileResult.error.message);else onSaved()
+    }else onSaved()
     setSaving(false)
   }
   return <Modal title="Assign trainer to schools" subtitle={trainer.profiles?.full_name} onClose={onClose}>
