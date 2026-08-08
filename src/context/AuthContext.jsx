@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
 const AuthContext = createContext(null)
@@ -15,6 +15,7 @@ const refreshExpiredSession = () => {
 }
 
 export function AuthProvider({ children }) {
+  const sessionUserIdRef = useRef(null)
   const [session, setSession] = useState(null)
   const [portal, setPortal] = useState(null)
   const [schools, setSchools] = useState([])
@@ -105,12 +106,27 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
+      sessionUserIdRef.current = data.session?.user?.id || null
       setSession(data.session)
       loadPortal(data.session)
     })
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, next) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
+      const previousUserId = sessionUserIdRef.current
+      const nextUserId = next?.user?.id || null
+      sessionUserIdRef.current = nextUserId
       setSession(next)
-      setTimeout(() => loadPortal(next), 0)
+
+      if (!next) {
+        setTimeout(() => loadPortal(null), 0)
+        return
+      }
+
+      // Supabase may re-emit session events when a browser tab regains focus.
+      // An unchanged user/token refresh does not require rebuilding portal context.
+      if (previousUserId === nextUserId
+        && ['INITIAL_SESSION', 'SIGNED_IN', 'TOKEN_REFRESHED'].includes(event)) return
+
+      setTimeout(() => loadPortal(next, Boolean(previousUserId)), 0)
     })
     return () => listener.subscription.unsubscribe()
   }, [])

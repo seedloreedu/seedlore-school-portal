@@ -11,11 +11,16 @@ const days = [['0','Sunday'],['1','Monday'],['2','Tuesday'],['3','Wednesday'],['
 export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) {
   const { profileId } = useAuth()
   const [classes, setClasses] = useState([])
+  const [periods, setPeriods] = useState([])
   const [courses, setCourses] = useState([])
   const [projects, setProjects] = useState([])
   const [teacherMemberships, setTeacherMemberships] = useState([])
   const [trainers, setTrainers] = useState([])
-  const [classId, setClassId] = useState(batch?.class_id || '')
+  const linkedClassIds = (batch?.batch_classes || []).map((item) => item.class_id)
+  const [selectedClassIds, setSelectedClassIds] = useState(batch?.class_id
+    ? [batch.class_id, ...linkedClassIds.filter((id) => id !== batch.class_id)]
+    : linkedClassIds)
+  const [academicPeriodId, setAcademicPeriodId] = useState(batch?.academic_period_id || '')
   const [courseId, setCourseId] = useState(batch?.course_id || '')
   const [selectedTeachers, setSelectedTeachers] = useState((batch?.batch_teachers || []).map((item) => item.teacher_membership_id))
   const [selectedTrainer, setSelectedTrainer] = useState(batch?.batch_trainers?.[0]?.trainer_profile_id || '')
@@ -27,12 +32,13 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
   useEffect(() => {
     const load = async () => {
       setLoading(true); setError('')
-      const [classResult, courseResult, projectResult, teacherResult, trainerResult] = await Promise.all([
+      const [classResult, periodResult, courseResult, projectResult, teacherResult, trainerResult] = await Promise.all([
         supabase.from('school_classes')
-          .select('id,grade,section,display_name,academic_period_id,is_active,academic_periods(academic_year,term_name)')
+          .select('id,class_code,grade,section,display_name,academic_period_id,is_active,academic_periods(academic_year,term_name)')
           .eq('school_id', schoolId).order('grade'),
-        supabase.from('courses').select('id,course_code,name,is_active').order('name'),
-        supabase.from('projects').select('id,course_id,project_code,name,sequence_number,is_required').eq('is_active', true).order('sequence_number'),
+        supabase.from('academic_periods').select('id,academic_year,term_name,is_current,starts_on').eq('school_id', schoolId).order('starts_on', { ascending: false }),
+        supabase.from('school_courses').select('id,course_id,is_active,courses(id,course_code,name,is_active)').eq('school_id', schoolId),
+        supabase.from('school_projects').select('id,project_id,is_active,projects(id,course_id,project_code,name,sequence_number,is_required,is_active)').eq('school_id', schoolId),
         supabase.from('school_memberships')
           .select('id,profiles!school_memberships_profile_id_fkey(full_name),teacher_class_assignments(class_id,ended_at)')
           .eq('school_id', schoolId).eq('role', 'school_teacher').eq('status', 'active').is('ended_at', null),
@@ -40,25 +46,34 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
           .select('trainers(profile_id,status,profiles!trainers_profile_id_fkey(full_name,status))')
           .eq('school_id',schoolId).eq('status','active').is('ended_at',null),
       ])
-      const classRows = (classResult.data || []).filter((item) => item.is_active || item.id === batch?.class_id)
-      const courseRows = (courseResult.data || []).filter((item) => item.is_active || item.id === batch?.course_id)
-      const projectRows = projectResult.data || []
+      const linkedIds = (batch?.batch_classes || []).map((item) => item.class_id)
+      const classRows = (classResult.data || []).filter((item) => item.is_active || item.id === batch?.class_id || linkedIds.includes(item.id))
+      const courseRows = (courseResult.data || []).filter((item) =>
+        (item.is_active && item.courses?.is_active) || item.course_id === batch?.course_id
+      ).map((item) => item.courses).filter(Boolean)
+      const currentProjectIds = (batch?.batch_projects || []).map((item) => item.project_id)
+      const projectRows = (projectResult.data || []).filter((item) =>
+        (item.is_active && item.projects?.is_active) || currentProjectIds.includes(item.project_id)
+      ).map((item) => item.projects).filter(Boolean)
 
       setClasses(classRows)
+      setPeriods(periodResult.data || [])
       setCourses(courseRows)
       setProjects(projectRows)
       setTeacherMemberships(teacherResult.data || [])
       setTrainers((trainerResult.data || []).map((item) => item.trainers).filter((item) =>
         item && ['active','invited','on_leave'].includes(item.status) && ['active','invited'].includes(item.profiles?.status)))
 
-      const loadErrors = [classResult, courseResult, projectResult, teacherResult, trainerResult]
+      const loadErrors = [classResult, periodResult, courseResult, projectResult, teacherResult, trainerResult]
         .map((result) => result.error?.message).filter(Boolean)
       if (loadErrors.length) setError([...new Set(loadErrors)].join(' | '))
 
       if (!batch) {
-        const firstClass = classRows[0]
+        const firstPeriod = (periodResult.data || []).find((item) => item.is_current) || periodResult.data?.[0]
+        const firstClass = classRows.find((item) => item.academic_period_id === firstPeriod?.id)
         const firstCourse = courseRows[0]
-        if (firstClass) setClassId(firstClass.id)
+        if (firstPeriod) setAcademicPeriodId(firstPeriod.id)
+        if (firstClass) setSelectedClassIds([firstClass.id])
         if (firstCourse) {
           setCourseId(firstCourse.id)
           setSelectedProjects(projectRows.filter((project) => project.course_id === firstCourse.id).map((project) => project.id))
@@ -69,15 +84,24 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
     load()
   }, [schoolId, batch?.class_id, batch?.course_id])
 
-  const selectedClass = classes.find((item) => item.id === classId)
+  const eligibleClasses = classes.filter((item) => item.academic_period_id === academicPeriodId)
   const eligibleTeachers = useMemo(() => teacherMemberships.filter((membership) =>
-    (membership.teacher_class_assignments || []).some((assignment) => assignment.class_id === classId && !assignment.ended_at)
-  ), [teacherMemberships, classId])
+    (membership.teacher_class_assignments || []).some((assignment) => selectedClassIds.includes(assignment.class_id) && !assignment.ended_at)
+  ), [teacherMemberships, selectedClassIds])
   const eligibleProjects = projects.filter((project) => project.course_id === courseId)
 
   useEffect(() => {
     setSelectedTeachers((current) => current.filter((id) => eligibleTeachers.some((teacher) => teacher.id === id)))
-  }, [classId, teacherMemberships.length])
+  }, [selectedClassIds, teacherMemberships.length])
+
+  const changePeriod = (nextPeriodId) => {
+    setAcademicPeriodId(nextPeriodId)
+    setSelectedClassIds((current) => current.filter((id) => classes.some((item) => item.id === id && item.academic_period_id === nextPeriodId)))
+  }
+
+  const toggleClass = (id) => setSelectedClassIds((current) =>
+    current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+  )
 
   const changeCourse = (nextCourseId) => {
     setCourseId(nextCourseId)
@@ -90,15 +114,15 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
   const submit = async (event) => {
     event.preventDefault(); setSaving(true); setError('')
     const values = Object.fromEntries(new FormData(event.currentTarget))
-    if (!selectedClass) { setError('Select an active class.'); setSaving(false); return }
+    if (!selectedClassIds.length) { setError('Select at least one active class.'); setSaving(false); return }
     if (!values.schedule_start_time && values.schedule_end_time || values.schedule_start_time && !values.schedule_end_time) {
       setError('Provide both schedule start and end time, or leave both empty.'); setSaving(false); return
     }
 
     const payload = {
       school_id: schoolId,
-      class_id: classId,
-      academic_period_id: selectedClass.academic_period_id,
+      class_id: selectedClassIds[0],
+      academic_period_id: academicPeriodId,
       course_id: courseId,
       batch_code: values.batch_code.trim().toUpperCase(),
       name: values.name.trim(),
@@ -123,10 +147,20 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
     if (batchResult.error) { setError(batchResult.error.message); setSaving(false); return }
 
     const batchId = batchResult.data.id
+    const classRows = selectedClassIds.map((selectedClassId) => ({
+      batch_id: batchId, school_id: schoolId, class_id: selectedClassId, assigned_by: profileId,
+    }))
+    const classResult = await supabase.from('batch_classes').upsert(classRows, { onConflict: 'batch_id,class_id' })
+    if (classResult.error) { setError(classResult.error.message); setSaving(false); return }
+    const previousClassIds = (batch?.batch_classes || []).map((item) => item.class_id)
+    const removedClassIds = previousClassIds.filter((id) => !selectedClassIds.includes(id))
+    if (removedClassIds.length) {
+      const removeClassResult = await supabase.from('batch_classes').delete().eq('batch_id', batchId).in('class_id', removedClassIds)
+      if (removeClassResult.error) { setError(removeClassResult.error.message); setSaving(false); return }
+    }
     const removeResults = await Promise.all([
       supabase.from('batch_teachers').delete().eq('batch_id', batchId),
       supabase.from('batch_trainers').delete().eq('batch_id', batchId),
-      supabase.from('batch_projects').delete().eq('batch_id', batchId),
     ])
     const removeError = removeResults.find((result) => result.error)?.error
     if (removeError) { setError(removeError.message); setSaving(false); return }
@@ -146,8 +180,15 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
       if (trainerResult.error) { setError(trainerResult.error.message); setSaving(false); return }
     }
 
-    if (selectedProjects.length) {
-      const projectResult = await supabase.from('batch_projects').insert(selectedProjects.map((projectId) => ({
+    const previousProjectIds = (batch?.batch_projects || []).map((item) => item.project_id)
+    const removedProjectIds = previousProjectIds.filter((id) => !selectedProjects.includes(id))
+    if (removedProjectIds.length) {
+      const removeProjectResult = await supabase.from('batch_projects').delete().eq('batch_id', batchId).in('project_id', removedProjectIds)
+      if (removeProjectResult.error) { setError(removeProjectResult.error.message); setSaving(false); return }
+    }
+    const addedProjectIds = selectedProjects.filter((id) => !previousProjectIds.includes(id))
+    if (addedProjectIds.length) {
+      const projectResult = await supabase.from('batch_projects').insert(addedProjectIds.map((projectId) => ({
         batch_id: batchId, school_id: schoolId, project_id: projectId, is_required: true,
       })))
       if (projectResult.error) { setError(projectResult.error.message); setSaving(false); return }
@@ -162,10 +203,18 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
   return <Modal title={batch ? 'Edit batch' : 'Add batch'}
     subtitle="Configure the cohort, schedule, teacher, trainer and learning projects." onClose={onClose} wide>
     <form className="form-grid" onSubmit={submit}>
-      <Field label="Class"><select value={classId} onChange={(event) => setClassId(event.target.value)} required>
-        <option value="">Select class</option>{classes.map((item) => <option key={item.id} value={item.id}>{item.display_name} - {item.academic_periods?.academic_year}</option>)}
+      <Field label="Academic period" span><select value={academicPeriodId} onChange={(event) => changePeriod(event.target.value)} required>
+        <option value="">Select academic period</option>{periods.map((period) => <option key={period.id} value={period.id}>{period.academic_year} / {period.term_name}</option>)}
       </select></Field>
-      <Field label="Academic period"><input value={selectedClass ? selectedClass.academic_periods?.academic_year + ' / ' + selectedClass.academic_periods?.term_name : ''} disabled/></Field>
+      <section className="assignment-section span">
+        <header><div><Check size={18}/><span><strong>Eligible classes</strong><small>Select every class whose students may join this batch.</small></span></div><b>{selectedClassIds.length} selected</b></header>
+        {eligibleClasses.length ? <div className="assignment-grid">{eligibleClasses.map((item) => {
+          const checked = selectedClassIds.includes(item.id)
+          return <button type="button" key={item.id} className={'assignment-option ' + (checked ? 'selected' : '')} onClick={() => toggleClass(item.id)}>
+            <span className="assignment-check">{checked && <Check size={14}/>}</span><span><strong>{item.class_code || item.display_name}</strong><small>{item.display_name}</small></span>
+          </button>
+        })}</div> : <Empty title="No active classes" detail="Create active classes for this academic period first."/>}
+      </section>
       <Field label="Course"><select value={courseId} onChange={(event) => changeCourse(event.target.value)} required>
         <option value="">Select course</option>{courses.map((course) => <option key={course.id} value={course.id}>{course.course_code} - {course.name}</option>)}
       </select></Field>
@@ -185,11 +234,11 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
       <Field label="Planned hours"><input name="planned_hours" type="number" min="0.5" step="0.5" required defaultValue={batch?.planned_hours || 40}/></Field>
 
       <section className="assignment-section span">
-        <header><div><Check size={18}/><span><strong>Assigned school teachers</strong><small>Only teachers actively assigned to this class are eligible.</small></span></div><b>{selectedTeachers.length} selected</b></header>
+        <header><div><Check size={18}/><span><strong>Assigned school teachers</strong><small>Teachers assigned to any selected class are eligible.</small></span></div><b>{selectedTeachers.length} selected</b></header>
         {eligibleTeachers.length ? <div className="assignment-grid">{eligibleTeachers.map((teacher) => {
           const checked = selectedTeachers.includes(teacher.id)
           return <button type="button" key={teacher.id} className={'assignment-option ' + (checked ? 'selected' : '')} onClick={() => toggle(setSelectedTeachers, teacher.id)}>
-            <span className="assignment-check">{checked && <Check size={14}/>}</span><span><strong>{teacher.profiles?.full_name}</strong><small>Assigned to selected class</small></span>
+            <span className="assignment-check">{checked && <Check size={14}/>}</span><span><strong>{teacher.profiles?.full_name}</strong><small>Assigned to an eligible class</small></span>
           </button>
         })}</div> : <Empty title="No eligible teachers" detail="Assign a School Teacher to this class from People & Access first."/>}
       </section>

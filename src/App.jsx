@@ -7,6 +7,7 @@ import { isSupabaseConfigured, supabase } from './lib/supabase'
 import DashboardPage from './pages/DashboardPage'
 import { BatchesPage, DeliveryPage, NominationsPage, PeoplePage, SchoolsPage, StudentsPage } from './pages/ResourcePages'
 import { ActionCenterPage, CertificatesPage, DevelopmentPage, TrainerCalendarPage, TrainersPage } from './pages/AdvancedPages'
+import { ClassesPage, LearningCatalogPage } from './pages/CatalogPages'
 
 function ConfigurationRequired() {
   return <div className="setup-page"><div className="setup-card"><div className="setup-icon"><Database size={31}/></div>
@@ -192,7 +193,7 @@ function Portal() {
   if (mustChangePassword) return <PasswordChangeRequired/>
 
   const pages = {
-    dashboard:<DashboardPage/>, schools:<SchoolsPage/>, people:<PeoplePage/>, batches:<BatchesPage/>,
+    dashboard:<DashboardPage/>, schools:<SchoolsPage/>, classes:<ClassesPage/>, catalog:<LearningCatalogPage/>, people:<PeoplePage/>, batches:<BatchesPage/>,
     nominations:<NominationsPage/>, delivery:<DeliveryPage/>, students:<StudentsPage/>,
     trainers:<TrainersPage/>, certificates:<CertificatesPage/>, development:<DevelopmentPage/>,
     actions:<ActionCenterPage/>, calendar:<TrainerCalendarPage/>,

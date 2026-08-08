@@ -285,7 +285,7 @@ export function BatchesPage() {
   const state = useRows(async () => {
     if (!schoolId) return []
     const { data, error } = await supabase.from('batches')
-      .select('*,school_classes(grade,section,display_name),academic_periods(academic_year,term_name),courses(id,name),batch_teachers(teacher_membership_id,school_memberships!batch_teachers_teacher_membership_id_fkey(profiles!school_memberships_profile_id_fkey(full_name))),batch_trainers(trainer_profile_id,profiles!batch_trainers_trainer_profile_id_fkey(full_name)),batch_projects(project_id)')
+      .select('*,batch_classes(class_id,school_classes(id,class_code,display_name,grade,section)),academic_periods(academic_year,term_name),courses(id,name),batch_teachers(teacher_membership_id,school_memberships!batch_teachers_teacher_membership_id_fkey(profiles!school_memberships_profile_id_fkey(full_name))),batch_trainers(trainer_profile_id,profiles!batch_trainers_trainer_profile_id_fkey(full_name)),batch_projects(project_id)')
       .eq('school_id', schoolId).is('archived_at', null).order('starts_on')
     if (error) throw error
     return data
@@ -293,7 +293,7 @@ export function BatchesPage() {
 
   const batchOptions = useMemo(() => ({
     statuses: [...new Set(state.rows.map((batch) => batch.status))].filter(Boolean).sort(),
-    grades: [...new Set(state.rows.map((batch) => batch.school_classes?.grade))].filter(Boolean).sort((a,b) => a-b),
+    grades: [...new Set(state.rows.flatMap((batch) => (batch.batch_classes || []).map((item) => item.school_classes?.grade)))].filter(Boolean).sort((a,b) => a-b),
     courses: [...new Map(state.rows.filter((batch) => batch.courses).map((batch) => [batch.courses.id, batch.courses])).values()].sort((a,b) => a.name.localeCompare(b.name)),
     periods: [...new Map(state.rows.filter((batch) => batch.academic_periods).map((batch) => [batch.academic_period_id, batch.academic_periods])).entries()],
     teachers: [...new Map(state.rows.flatMap((batch) => (batch.batch_teachers || []).map((item) => [item.teacher_membership_id, item.school_memberships?.profiles?.full_name]).filter(([,name]) => name))).entries()].sort((a,b) => a[1].localeCompare(b[1])),
@@ -302,7 +302,7 @@ export function BatchesPage() {
   const filteredBatches = useMemo(() => state.rows.filter((batch) =>
     (!search || [batch.batch_code, batch.name].some((value) => contains(value, search)))
     && (!statusFilter || batch.status === statusFilter)
-    && (!gradeFilter || String(batch.school_classes?.grade) === gradeFilter)
+    && (!gradeFilter || (batch.batch_classes || []).some((item) => String(item.school_classes?.grade) === gradeFilter))
     && (!courseFilter || batch.course_id === courseFilter)
     && (!periodFilter || batch.academic_period_id === periodFilter)
     && (!teacherFilter || (batch.batch_teachers || []).some((item) => item.teacher_membership_id === teacherFilter))
@@ -351,7 +351,7 @@ export function BatchesPage() {
       : state.loading ? <Loading/> : filteredBatches.length ? <div className="batch-card-grid">{filteredBatches.map((batch) => <article className="batch-card" key={batch.id}>
       <header><div><span className="batch-code">{batch.batch_code}</span><h2>{batch.name}</h2></div><Badge>{batch.status}</Badge></header>
       <div className="batch-card-course"><BookOpenCheck size={17}/><span>{batch.courses?.name}</span></div>
-      <div className="batch-card-stats"><div><span>Class</span><b>{batch.school_classes?.display_name}</b></div>
+      <div className="batch-card-stats"><div><span>Classes</span><b>{(batch.batch_classes || []).map((item) => item.school_classes?.class_code || item.school_classes?.display_name).filter(Boolean).join(', ') || 'No eligible classes'}</b></div>
         <div><span>Capacity</span><b>{batch.max_capacity}</b></div><div><span>Sessions</span><b>{batch.planned_session_count}</b></div>
         <div><span>Hours</span><b>{batch.planned_hours}</b></div></div>
       <Progress value={batch.status === 'completed' ? 100 : batch.status === 'active' ? 32 : 0} label="Programme window"/>
@@ -373,6 +373,7 @@ export function NominationsPage() {
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
   const [batches, setBatches] = useState([])
+  const [nominationBatchId, setNominationBatchId] = useState('')
   const [search, setSearch] = useState('')
   const [batchFilter, setBatchFilter] = useState('')
   const [gradeFilter, setGradeFilter] = useState('')
@@ -411,7 +412,7 @@ export function NominationsPage() {
 
   useEffect(() => {
     if (!schoolId) return
-    supabase.from('batches').select('id,batch_code,name,class_id,status').eq('school_id', schoolId)
+    supabase.from('batches').select('id,batch_code,name,class_id,status,batch_classes(class_id,school_classes(id,class_code,display_name))').eq('school_id', schoolId)
       .in('status',['nominations_open','selection_in_progress','ready_to_start','active'])
       .then(({ data }) => setBatches(data || []))
   }, [schoolId])
@@ -419,10 +420,9 @@ export function NominationsPage() {
   const submit = async (event) => {
     event.preventDefault(); setSaving(true); setFormError('')
     const values = Object.fromEntries(new FormData(event.currentTarget))
-    const batch = batches.find((b) => b.id === values.batch_id)
     const membership = portal.school_memberships.find((m) => m.school_id === schoolId && m.role === 'school_teacher')
     const payload = {
-      school_id: schoolId, class_id: batch?.class_id, batch_id: values.batch_id,
+      school_id: schoolId, class_id: values.class_id, batch_id: values.batch_id,
       student_name: values.student_name.trim(), phone_number: values.phone_number.trim(),
       strengths: values.strengths || null, areas_for_development: values.areas_for_development || null,
       special_notes: values.special_notes || null, status: 'submitted', consent_status: values.consent_status,
@@ -431,9 +431,12 @@ export function NominationsPage() {
     }
     const result = await supabase.from('student_nominations').insert(payload)
     if (result.error) setFormError(result.error.message)
-    else { setOpen(false); state.refresh() }
+    else { setOpen(false); setNominationBatchId(''); state.refresh() }
     setSaving(false)
   }
+
+  const nominationClasses = (batches.find((batch) => batch.id === nominationBatchId)?.batch_classes || [])
+    .map((item) => item.school_classes).filter(Boolean)
 
   const approve = async (id) => {
     const result = await supabase.rpc('approve_and_enroll_nomination', { p_nomination_id: id, p_decision_notes: 'Approved in Schools Portal' })
@@ -464,9 +467,10 @@ export function NominationsPage() {
       <FilterField label="Submitted by"><input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)}/></FilterField>
     </FilterBar>
     <Panel>{state.loading ? <Loading/> : <DataTable columns={columns} rows={filteredNominations} emptyTitle={state.rows.length ? 'No nominations match these filters' : 'No nominations found'}/>}</Panel>
-    {open && <Modal title="Nominate a student" subtitle="Submit a student to an assigned active batch." onClose={()=>setOpen(false)}>
-      <form onSubmit={submit} className="form-grid"><Field label="Batch" span><select name="batch_id" required><option value="">Select batch</option>
+    {open && <Modal title="Nominate a student" subtitle="Submit a student from one of your assigned classes to an eligible batch." onClose={()=>{setOpen(false);setNominationBatchId('')}}>
+      <form onSubmit={submit} className="form-grid"><Field label="Batch" span><select name="batch_id" required value={nominationBatchId} onChange={(event)=>setNominationBatchId(event.target.value)}><option value="">Select batch</option>
         {batches.map((b)=><option key={b.id} value={b.id}>{b.batch_code} - {b.name}</option>)}</select></Field>
+        <Field label="Student class" span><select name="class_id" required disabled={!nominationBatchId}><option value="">Select the student's class</option>{nominationClasses.map((schoolClass) => <option key={schoolClass.id} value={schoolClass.id}>{schoolClass.class_code || schoolClass.display_name}</option>)}</select></Field>
         <Field label="Student name"><input name="student_name" required minLength="2"/></Field>
         <Field label="Phone number"><input name="phone_number" required placeholder="+91..."/></Field>
         <Field label="Consent status"><select name="consent_status" defaultValue="pending"><option value="pending">Pending</option><option value="received">Received</option><option value="not_required">Not required</option></select></Field>
@@ -474,7 +478,7 @@ export function NominationsPage() {
         <Field label="Areas for development" span><textarea name="areas_for_development" rows="2"/></Field>
         <Field label="Special notes" span><textarea name="special_notes" rows="2"/></Field>
         {formError && <div className="span"><Notice tone="danger">{formError}</Notice></div>}
-        <div className="form-actions span"><Button type="button" variant="secondary" onClick={()=>setOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Submitting...' : 'Submit nomination'}</Button></div>
+        <div className="form-actions span"><Button type="button" variant="secondary" onClick={()=>{setOpen(false);setNominationBatchId('')}}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Submitting...' : 'Submit nomination'}</Button></div>
       </form>
     </Modal>}
   </>
@@ -565,14 +569,14 @@ export function StudentsPage() {
   const state = useRows(async () => {
     if (!schoolId) return []
     const { data, error } = await supabase.from('batch_enrollments')
-      .select('id,batch_id,status,enrolled_at,students(id,student_name,phone_number,class_teacher_name),batches(batch_code,name,school_classes(grade,section,display_name)),student_project_progress(status)')
+      .select('id,batch_id,status,enrolled_at,students(id,student_name,phone_number,class_teacher_name,school_classes(grade,section,display_name,class_code)),batches(batch_code,name),student_project_progress(status)')
       .eq('school_id',schoolId).order('enrolled_at',{ascending:false})
     if (error) throw error
     return data
   }, [schoolId])
   const studentOptions = useMemo(() => ({
     batches: [...new Map(state.rows.filter((item) => item.batches).map((item) => [item.batch_id, item.batches])).entries()],
-    grades: [...new Set(state.rows.map((item) => item.batches?.school_classes?.grade))].filter(Boolean).sort((a,b) => a-b),
+    grades: [...new Set(state.rows.map((item) => item.students?.school_classes?.grade))].filter(Boolean).sort((a,b) => a-b),
     statuses: [...new Set(state.rows.map((item) => item.status))].filter(Boolean).sort(),
   }), [state.rows])
   const filteredStudents = useMemo(() => state.rows.filter((item) => {
@@ -582,13 +586,13 @@ export function StudentsPage() {
       : progress.some((project) => project.status === projectFilter))
     return (!search || [item.students?.student_name, item.students?.phone_number].some((value) => contains(value, search)))
       && (!batchFilter || item.batch_id === batchFilter)
-      && (!gradeFilter || String(item.batches?.school_classes?.grade) === gradeFilter)
+      && (!gradeFilter || String(item.students?.school_classes?.grade) === gradeFilter)
       && (!statusFilter || item.status === statusFilter) && matchesProject
   }), [state.rows, search, batchFilter, gradeFilter, statusFilter, projectFilter])
   const clearFilters = () => { setSearch(''); setBatchFilter(''); setGradeFilter(''); setStatusFilter(''); setProjectFilter('') }
   const columns = [
     {key:'student',label:'Student',render:(r)=><div className="person-cell"><div className="avatar small">{r.students?.student_name?.slice(0,1)}</div><div><strong>{r.students?.student_name}</strong><small>{r.students?.phone_number}</small></div></div>},
-    {key:'batch',label:'Batch',render:(r)=><div><strong>{r.batches?.batch_code}</strong><small className="cell-sub">{r.batches?.name}</small></div>},
+    {key:'batch',label:'Batch',render:(r)=><div><strong>{r.batches?.batch_code}</strong><small className="cell-sub">{r.batches?.name} · {r.students?.school_classes?.class_code || r.students?.school_classes?.display_name}</small></div>},
     {key:'projects',label:'Project progress',render:(r)=>{
       const all=r.student_project_progress||[]; const done=all.filter((p)=>p.status==='completed').length; const value=all.length?100*done/all.length:0
       return <div className="table-progress"><Progress value={value} tone="green"/><small>{done}/{all.length} completed</small></div>

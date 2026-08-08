@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
-  Award, BarChart3, Bell, BellRing, BookOpenCheck, CalendarClock, CalendarDays, ChevronDown, ClipboardPlus, GraduationCap,
+  Award, BarChart3, Bell, BellRing, BookCopy, BookOpenCheck, CalendarClock, CalendarDays, ChevronDown, ClipboardPlus, GraduationCap,
   ClipboardList, LayoutDashboard, LogOut, Menu, School, ShieldCheck, UserRoundCog, Users, X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -10,6 +10,8 @@ import SchoolSummaryDrawer from './SchoolSummaryDrawer'
 const allNav = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, roles: 'all' },
   { id: 'schools', label: 'Schools', icon: School, roles: ['seedlore_super_admin','seedlore_admin'] },
+  { id: 'classes', label: 'Classes', icon: GraduationCap, roles: ['seedlore_super_admin'] },
+  { id: 'catalog', label: 'Courses & projects', icon: BookCopy, roles: ['seedlore_super_admin'] },
   { id: 'people', label: 'People & access', icon: Users, roles: ['seedlore_super_admin','seedlore_admin'] },
   { id: 'trainers', label: 'Trainers', icon: UserRoundCog, roles: ['seedlore_super_admin','seedlore_admin'] },
   { id: 'batches', label: 'Batches', icon: GraduationCap, roles: ['seedlore_super_admin','seedlore_admin','seedlore_trainer','school_teacher'] },

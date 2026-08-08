@@ -30,10 +30,10 @@ export default function AccessAssignmentModal({ profile, onClose, onSaved }) {
       setLoading(true); setError('')
       const [classResult, batchResult, membershipResult] = await Promise.all([
         supabase.from('school_classes')
-          .select('id,display_name,grade,section,teacher_class_assignments(id,ended_at)')
+          .select('id,class_code,display_name,grade,section,teacher_class_assignments(id,ended_at)')
           .eq('school_id', schoolId).eq('is_active', true).order('grade'),
         supabase.from('batches')
-          .select('id,batch_code,name,class_id,status')
+          .select('id,batch_code,name,class_id,status,batch_classes(class_id)')
           .eq('school_id', schoolId).is('archived_at', null).order('batch_code'),
         supabase.from('school_memberships')
           .select('id,role,status,ended_at').eq('profile_id', profile.id).eq('school_id', schoolId),
@@ -79,7 +79,7 @@ export default function AccessAssignmentModal({ profile, onClose, onSaved }) {
   }, [schoolId, role, profile.id])
 
   const eligibleBatches = useMemo(
-    () => batches.filter((batch) => selectedClasses.includes(batch.class_id)),
+    () => batches.filter((batch) => (batch.batch_classes || []).some((item) => selectedClasses.includes(item.class_id))),
     [batches, selectedClasses],
   )
 
@@ -89,12 +89,15 @@ export default function AccessAssignmentModal({ profile, onClose, onSaved }) {
   const toggleClass = (classId) => {
     const removing = selectedClasses.includes(classId)
     if (removing) {
-      setSelectedClasses((current) => current.filter((id) => id !== classId))
-      const classBatchIds = batches.filter((batch) => batch.class_id === classId).map((batch) => batch.id)
-      setSelectedBatches((current) => current.filter((id) => !classBatchIds.includes(id)))
+      const remainingClassIds = selectedClasses.filter((id) => id !== classId)
+      setSelectedClasses(remainingClassIds)
+      const noLongerEligibleIds = batches.filter((batch) =>
+        !(batch.batch_classes || []).some((item) => remainingClassIds.includes(item.class_id))
+      ).map((batch) => batch.id)
+      setSelectedBatches((current) => current.filter((id) => !noLongerEligibleIds.includes(id)))
     } else {
       setSelectedClasses((current) => [...current, classId])
-      const classBatchIds = batches.filter((batch) => batch.class_id === classId).map((batch) => batch.id)
+      const classBatchIds = batches.filter((batch) => (batch.batch_classes || []).some((item) => item.class_id === classId)).map((batch) => batch.id)
       setSelectedBatches((current) => [...new Set([...current, ...classBatchIds])])
     }
   }
@@ -255,13 +258,13 @@ export default function AccessAssignmentModal({ profile, onClose, onSaved }) {
             className={'assignment-option ' + (checked ? 'selected' : '')}
             onClick={() => toggleClass(schoolClass.id)}>
             <span className="assignment-check">{checked && <Check size={14}/>}</span>
-            <span><strong>{schoolClass.display_name}</strong><small>{count}/3 active teachers{full ? ' - full' : ''}</small></span>
+            <span><strong>{schoolClass.class_code || schoolClass.display_name}</strong><small>{schoolClass.display_name} · {count}/3 active teachers{full ? ' - full' : ''}</small></span>
           </button>
         })}</div> : <Empty title="No active classes" detail="Configure school classes before assigning a teacher."/>}
       </section>
 
       <section className="assignment-section">
-        <header><div><BookOpenCheck size={18}/><span><strong>Assign batches</strong><small>Only selected class batches are eligible for nominations.</small></span></div>
+        <header><div><BookOpenCheck size={18}/><span><strong>Assign batches</strong><small>Batches linked to any selected class are eligible for nominations.</small></span></div>
           <b>{selectedBatches.length} selected</b></header>
         {eligibleBatches.length ? <div className="assignment-grid batches">{eligibleBatches.map((batch) => {
           const checked = selectedBatches.includes(batch.id)
