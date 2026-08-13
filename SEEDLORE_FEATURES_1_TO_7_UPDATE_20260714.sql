@@ -292,6 +292,10 @@ create policy development_update on public.student_development_notes for update 
   private.has_platform_role(array['seedlore_super_admin','seedlore_admin']::public.app_role[])
   or (author_trainer_profile_id=private.current_profile_id() and private.is_assigned_trainer_for_batch(batch_id))
 );
+drop policy if exists development_delete on public.student_development_notes;
+create policy development_delete on public.student_development_notes for delete to authenticated using (
+  private.has_platform_role(array['seedlore_super_admin']::public.app_role[])
+);
 
 commit;
 

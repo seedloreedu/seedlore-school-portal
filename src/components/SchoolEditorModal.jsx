@@ -23,12 +23,12 @@ const statuses = [
   'nominations_open','program_active','program_completed','renewal_planning','inactive',
 ]
 
-function AdditionalContactEditor({ contact, index, onChange, onRemove }) {
+function AdditionalContactEditor({ contact, index, onChange, onRemove, label = 'Additional contact', showSettings = true }) {
   return <article>
     <div className="school-contact-editor-heading">
-      <strong>{'Additional contact ' + (index + 1)}</strong>
+      <strong>{label + ' ' + (index + 1)}</strong>
       <button type="button" onClick={onRemove}
-        aria-label={'Remove additional contact ' + (index + 1)}><Trash2 size={15}/></button>
+        aria-label={'Remove ' + label.toLowerCase() + ' ' + (index + 1)}><Trash2 size={15}/></button>
     </div>
     <div className="form-grid">
       <Field label="Name"><input value={contact.full_name} required minLength="2"
@@ -39,12 +39,12 @@ function AdditionalContactEditor({ contact, index, onChange, onRemove }) {
         onChange={(event) => onChange('email', event.target.value)}/></Field>
       <Field label="Phone"><input value={contact.phone_number} type="tel" inputMode="tel" maxLength="20"
         onChange={(event) => onChange('phone_number', event.target.value)}/></Field>
-      <label className="school-contact-check"><input type="checkbox" checked={contact.receives_notifications}
+      {showSettings&&<><label className="school-contact-check"><input type="checkbox" checked={contact.receives_notifications}
         onChange={(event) => onChange('receives_notifications', event.target.checked)}/>
         Receives notifications</label>
       <label className="school-contact-check"><input type="checkbox" checked={contact.is_active}
         onChange={(event) => onChange('is_active', event.target.checked)}/>
-        Active contact</label>
+        Active contact</label></>}
     </div>
   </article>
 }
@@ -58,26 +58,10 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
   const [additionalContacts, setAdditionalContacts] = useState([])
   const [originalContactIds, setOriginalContactIds] = useState([])
   const [contactsLoading, setContactsLoading] = useState(Boolean(school))
-  const [seedloreContacts, setSeedloreContacts] = useState([])
-  const [seedloreContactsLoading, setSeedloreContactsLoading] = useState(true)
-
-  useEffect(() => {
-    let cancelled = false
-    const loadSeedloreContacts = async () => {
-      setSeedloreContactsLoading(true)
-      const { data, error: loadError } = await supabase.from('profiles')
-        .select('id,full_name,email,phone_number,platform_roles:platform_roles!platform_roles_profile_id_fkey!inner(role)')
-        .eq('status','active')
-        .in('platform_roles.role',['seedlore_super_admin','seedlore_admin','seedlore_trainer'])
-        .order('full_name')
-      if (cancelled) return
-      if (loadError) setError('Seedlore contacts could not be loaded: ' + loadError.message)
-      else setSeedloreContacts(data || [])
-      setSeedloreContactsLoading(false)
-    }
-    loadSeedloreContacts()
-    return () => { cancelled = true }
-  }, [])
+  const [additionalSeedloreContacts, setAdditionalSeedloreContacts] = useState(() =>
+    (school?.seedlore_additional_contacts || []).map((contact) => ({
+      ...newContact(),full_name:contact.name||'',designation:contact.designation||'',email:contact.email||'',phone_number:contact.phone||'',
+    })))
 
   useEffect(() => {
     if (!school?.id) {
@@ -113,6 +97,11 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       contact._key === key ? { ...contact, [field]: value } : contact
     ))
   }
+  const updateSeedloreContact = (key, field, value) => {
+    setAdditionalSeedloreContacts((current) => current.map((contact) =>
+      contact._key === key ? { ...contact, [field]: value } : contact
+    ))
+  }
 
   const adjustCapacity = (change) => {
     setCapacity((current) => String(Math.min(MAX_SCHOOL_CAPACITY, Math.max(0, (Number(current) || 0) + change))))
@@ -127,12 +116,18 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
     const expectedCapacity = Number(values.expected_student_capacity)
     const contactPhone = values.primary_contact_phone.trim()
     const contactPhoneDigits = contactPhone.replace(/\D/g, '')
+    const seedloreContactPhone = values.seedlore_primary_contact_phone.trim()
+    const seedloreContactPhoneDigits = seedloreContactPhone.replace(/\D/g, '')
     const normalizedContacts = additionalContacts.map((contact) => ({
       ...contact,
       full_name: contact.full_name.trim(),
       designation: contact.designation.trim(),
       email: contact.email.trim().toLowerCase(),
       phone_number: contact.phone_number.trim(),
+    }))
+    const normalizedSeedloreContacts = additionalSeedloreContacts.map((contact) => ({
+      ...contact,full_name:contact.full_name.trim(),designation:contact.designation.trim(),
+      email:contact.email.trim().toLowerCase(),phone_number:contact.phone_number.trim(),
     }))
 
     if (!/^[A-Z0-9_-]{2,24}$/.test(schoolCode)) {
@@ -146,6 +141,17 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
     }
     if (contactPhone && (!phonePattern.test(contactPhone) || contactPhoneDigits.length < 7 || contactPhoneDigits.length > 15)) {
       setError('Primary contact phone must contain 7-15 digits and may use a leading +, spaces, hyphens or parentheses.'); return
+    }
+    if (seedloreContactPhone && (!phonePattern.test(seedloreContactPhone) || seedloreContactPhoneDigits.length < 7 || seedloreContactPhoneDigits.length > 15)) {
+      setError('Seedlore primary contact phone must contain 7-15 digits.'); return
+    }
+    for (const [index, contact] of normalizedSeedloreContacts.entries()) {
+      const digits = contact.phone_number.replace(/\D/g, '')
+      if (contact.full_name.length < 2) { setError('Enter a name for additional Seedlore contact ' + (index + 1) + '.'); return }
+      if (!contact.email && !contact.phone_number) { setError('Enter an email or phone for additional Seedlore contact ' + (index + 1) + '.'); return }
+      if (contact.phone_number && (!phonePattern.test(contact.phone_number) || digits.length < 7 || digits.length > 15)) {
+        setError('Additional Seedlore contact ' + (index + 1) + ' must have a valid 7-15 digit phone number.'); return
+      }
     }
     for (const [index, contact] of normalizedContacts.entries()) {
       const digits = contact.phone_number.replace(/\D/g, '')
@@ -165,7 +171,13 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       school_code: schoolCode,
       name: values.name.trim(),
       campus_location: values.campus_location.trim(),
-      coordinator_profile_id: values.coordinator_profile_id || null,
+      coordinator_profile_id: null,
+      seedlore_primary_contact_name: values.seedlore_primary_contact_name.trim() || null,
+      seedlore_primary_contact_phone: seedloreContactPhone || null,
+      seedlore_primary_contact_email: values.seedlore_primary_contact_email.trim().toLowerCase() || null,
+      seedlore_additional_contacts: normalizedSeedloreContacts.map((contact) => ({
+        name:contact.full_name,designation:contact.designation||null,email:contact.email||null,phone:contact.phone_number||null,
+      })),
       primary_contact_name: values.primary_contact_name.trim() || null,
       primary_contact_phone: contactPhone || null,
       primary_contact_email: values.primary_contact_email.trim().toLowerCase() || null,
@@ -193,7 +205,11 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       if (createResult.error) result = createResult
       else {
         result = await supabase.from('schools').update({
-          coordinator_profile_id: payload.coordinator_profile_id,
+          coordinator_profile_id: null,
+          seedlore_primary_contact_name: payload.seedlore_primary_contact_name,
+          seedlore_primary_contact_phone: payload.seedlore_primary_contact_phone,
+          seedlore_primary_contact_email: payload.seedlore_primary_contact_email,
+          seedlore_additional_contacts: payload.seedlore_additional_contacts,
         }).eq('id', createResult.data).select().single()
       }
     }
@@ -260,13 +276,18 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       </Field>
       <Field label="School name"><input name="name" required minLength="2" defaultValue={school?.name}/></Field>
       <Field label="Campus / location" span><input name="campus_location" required defaultValue={school?.campus_location}/></Field>
-      <Field label="Seedlore primary contact" hint="Shown in the school's Quick Summary" span><select name="coordinator_profile_id"
-        defaultValue={school?.coordinator_profile_id || ''} disabled={seedloreContactsLoading}>
-        <option value="">{seedloreContactsLoading ? 'Loading Seedlore contacts...' : 'No Seedlore contact selected'}</option>
-        {seedloreContacts.map((contact) => <option key={contact.id} value={contact.id}>
-          {contact.full_name} - {contact.email}
-        </option>)}
-      </select></Field>
+      <Field label="Seedlore primary contact name"><input name="seedlore_primary_contact_name" defaultValue={school?.seedlore_primary_contact_name}/></Field>
+      <Field label="Seedlore primary contact phone" hint="7-15 digits"><input name="seedlore_primary_contact_phone" type="tel" inputMode="tel"
+        maxLength="20" pattern="\+?[0-9 ()-]{7,20}" defaultValue={school?.seedlore_primary_contact_phone}/></Field>
+      <Field label="Seedlore primary contact email" span><input name="seedlore_primary_contact_email" type="email" defaultValue={school?.seedlore_primary_contact_email}/></Field>
+      <section className="assignment-section school-contacts-editor span"><header>
+        <div><Users size={18}/><span><strong>Additional Seedlore contacts</strong><small>Shown to teachers and authorized school users in Quick Summary.</small></span></div>
+        <Button type="button" variant="secondary" icon={Plus} onClick={()=>setAdditionalSeedloreContacts((current)=>[...current,newContact()])}>Add contact</Button>
+      </header>{additionalSeedloreContacts.length?<div className="school-contact-editor-list">{additionalSeedloreContacts.map((contact,index)=><AdditionalContactEditor
+        key={contact._key} contact={contact} index={index} label="Additional Seedlore contact" showSettings={false}
+        onChange={(field,value)=>updateSeedloreContact(contact._key,field,value)}
+        onRemove={()=>setAdditionalSeedloreContacts((current)=>current.filter((item)=>item._key!==contact._key))}/>)}</div>
+        :<p className="school-contacts-empty">No additional Seedlore contacts added.</p>}</section>
       <Field label="School primary contact name"><input name="primary_contact_name" defaultValue={school?.primary_contact_name}/></Field>
       <Field label="School primary contact phone" hint="7-15 digits; +, spaces, hyphens and parentheses are allowed"><input name="primary_contact_phone"
         type="tel" inputMode="tel" autoComplete="tel" maxLength="20" pattern="\+?[0-9 ()-]{7,20}"
@@ -318,7 +339,7 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       {error && <div className="span"><Notice tone="danger">{error}</Notice></div>}
       <div className="form-actions span">
         <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button type="submit" icon={school ? Save : School} disabled={saving || contactsLoading || seedloreContactsLoading}>{saving ? 'Saving...' : school ? 'Save changes' : 'Create school'}</Button>
+        <Button type="submit" icon={school ? Save : School} disabled={saving || contactsLoading}>{saving ? 'Saving...' : school ? 'Save changes' : 'Create school'}</Button>
       </div>
     </form>
   </Modal>

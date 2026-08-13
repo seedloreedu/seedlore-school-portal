@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from 'react'
-import { Award, BellRing, CalendarClock, ClipboardPlus, Edit3, Plus, RefreshCw, School, Trash2 } from 'lucide-react'
+import { Award, BellRing, CalendarClock, Check, ClipboardPlus, Edit3, Plus, Printer, RefreshCw, School, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { invitationRedirectUrl } from '../lib/appUrl'
 import { useAuth } from '../context/AuthContext'
@@ -9,6 +9,42 @@ import { formatDate, labelize } from '../lib/format'
 const contains=(v,q)=>String(v||'').toLowerCase().includes(q.trim().toLowerCase())
 const one=(v)=>Array.isArray(v)?v[0]:v
 const phonePattern=/^\+?[0-9 ()-]+$/
+const observationOptions={
+  strengths:['Active participation','Curiosity','Creativity','Logical thinking','Problem-solving','Coding confidence',
+    'Hands-on skills','Debugging ability','Teamwork','Communication','Persistence','Presentation skills'],
+  development:['Focus and attention','Following instructions','Concept understanding','Logical sequencing','Coding accuracy',
+    'Debugging approach','Hands-on assembly','Task completion','Time management','Team participation','Communication','Presentation skills'],
+  recommendations:['Practise coding basics','Repeat hands-on activity','Provide guided debugging','Use step-by-step tasks',
+    'Reinforce key concepts','Encourage peer collaboration','Assign team responsibility','Practise project explanation',
+    'Provide presentation opportunities','Build speaking confidence','Provide additional practice','Provide an advanced challenge'],
+}
+const supportReasons=['Low attendance','Frequent late arrival','Low participation','Difficulty understanding concepts',
+  'Coding difficulty','Debugging difficulty','Hands-on activity difficulty','Tasks frequently incomplete',
+  'Needs continuous guidance','Low confidence','Communication difficulty','Presentation difficulty',
+  'Teamwork difficulty','Safety-practice concern','Declining progress','School follow-up requested']
+const attentionLevels={
+  on_track:{label:'On track',tone:'success'},monitor:{label:'Monitor',tone:'warning'},
+  support_needed:{label:'Support needed',tone:'warning'},priority:{label:'Priority follow-up',tone:'danger'},
+  resolved:{label:'Resolved',tone:'success'},
+}
+const observationFeedback=(selections,note)=>{
+  const detail=String(note||'').trim()
+  if(!selections.length)return detail||null
+  return detail?`${selections.join(', ')}. Additional feedback: ${detail}`:selections.join(', ')
+}
+const parseObservationFeedback=(value,options)=>{
+  const raw=String(value||'').trim()
+  if(!raw)return{selections:[],note:''}
+  const marker='. Additional feedback: '
+  const markerIndex=raw.indexOf(marker)
+  const choiceText=markerIndex>=0?raw.slice(0,markerIndex):raw
+  const explicitNote=markerIndex>=0?raw.slice(markerIndex+marker.length).trim():''
+  const parts=choiceText.split(',').map((item)=>item.trim()).filter(Boolean)
+  const selections=parts.filter((item)=>options.includes(item))
+  if(!selections.length)return{selections:[],note:raw}
+  const unmatched=parts.filter((item)=>!options.includes(item)).join(', ')
+  return{selections,note:[unmatched,explicitNote].filter(Boolean).join('. ')}
+}
 
 function TrainerEditor({trainer,onClose,onSaved}){
   const [saving,setSaving]=useState(false),[error,setError]=useState('')
@@ -208,66 +244,228 @@ export function CertificatesPage(){
   </>
 }
 
-function ObservationEditor({row,profileId,onClose,onSaved}){
+function ObservationChoices({label,options,selected,onChange,maxSelections,hint}){
+  const atLimit=Boolean(maxSelections)&&selected.length>=maxSelections
+  const toggleChoice=(choice)=>onChange(selected.includes(choice)
+    ? selected.filter((item)=>item!==choice)
+    : [...selected,choice])
+  return <section className="observation-choices span">
+    <header><div><Check size={17}/><span><strong>{label}</strong><small>{hint||'Select any relevant attributes (optional)'}</small></span></div>
+      <b>{selected.length}{maxSelections?`/${maxSelections}`:''} selected</b></header>
+    <div className="observation-choice-grid" role="group" aria-label={label}>{options.map((choice)=>{
+      const checked=selected.includes(choice)
+      return <button key={choice} type="button" className={'observation-choice '+(checked?'selected':'')}
+        aria-pressed={checked} disabled={atLimit&&!checked} onClick={()=>toggleChoice(choice)}>
+        <span className="observation-choice-check">{checked&&<Check size={12}/>}</span>{choice}
+      </button>
+    })}</div>
+  </section>
+}
+
+function SupportEditor({row,profileId,onClose,onSaved}){
+  const current=row.latest_support
+  const currentlyNeedsAttention=['monitor','support_needed','priority'].includes(current?.attention_level)
+  const [needsAttention,setNeedsAttention]=useState(currentlyNeedsAttention)
+  const [level,setLevel]=useState(currentlyNeedsAttention?current.attention_level:'monitor')
+  const [reasons,setReasons]=useState(currentlyNeedsAttention?(current.reasons||[]):[])
   const [saving,setSaving]=useState(false),[error,setError]=useState('')
-  const submit=async e=>{
-    e.preventDefault();setSaving(true);setError('');const v=Object.fromEntries(new FormData(e.currentTarget))
-    const r=await supabase.from('student_development_notes').insert({
+  const submit=async(e)=>{
+    e.preventDefault();setSaving(true);setError('')
+    const values=Object.fromEntries(new FormData(e.currentTarget))
+    if(needsAttention&&!reasons.length){setError('Select at least one reason for additional attention.');setSaving(false);return}
+    const attentionLevel=needsAttention?level:(currentlyNeedsAttention||current?.attention_level==='resolved'?'resolved':'on_track')
+    const result=await supabase.from('student_support_updates').insert({
       school_id:row.school_id,batch_id:row.batch_id,enrollment_id:row.id,
-      author_trainer_profile_id:profileId,strengths:v.strengths||null,
-      development_areas:v.development_areas||null,recommendation:v.recommendation||null,
-      observation_date:v.observation_date,visibility:v.visibility
+      attention_level:attentionLevel,reasons:needsAttention?reasons:[],
+      note:values.note.trim()||null,follow_up_date:needsAttention&&values.follow_up_date?values.follow_up_date:null,
+      created_by:profileId,
     })
-    if(r.error)setError(r.error.message);else onSaved();setSaving(false)
+    if(result.error)setError(result.error.message);else onSaved()
+    setSaving(false)
   }
-  return <Modal title="Add development observation" subtitle={row.students?.student_name+' - '+row.batches?.batch_code} onClose={onClose}>
+  return <Modal title="Update student support status" subtitle={row.students?.student_name+' - '+row.batches?.batch_code} onClose={onClose} wide>
     <form className="form-grid" onSubmit={submit}>
-      <Field label="Observation date"><input name="observation_date" type="date" required defaultValue={new Date().toISOString().slice(0,10)}/></Field>
-      <Field label="Visibility"><select name="visibility" defaultValue="school_staff"><option value="school_staff">School staff</option><option value="dashboard">Dashboard</option><option value="seedlore_only">Seedlore only</option></select></Field>
-      <Field label="Strengths" span><textarea name="strengths"/></Field>
-      <Field label="Development areas" span><textarea name="development_areas"/></Field>
-      <Field label="Recommendation" span><textarea name="recommendation"/></Field>
+      <label className="support-attention-toggle span"><input type="checkbox" checked={needsAttention}
+        onChange={(event)=>setNeedsAttention(event.target.checked)}/><span><strong>Additional attention required</strong>
+          <small>Turn this on to move the student from the default green on-track status.</small></span></label>
+      {needsAttention&&<>
+        <Field label="Attention level" span><select value={level} onChange={(event)=>setLevel(event.target.value)}>
+          <option value="monitor">Monitor - amber</option><option value="support_needed">Additional support - orange</option>
+          <option value="priority">Priority follow-up - red</option>
+        </select></Field>
+        <ObservationChoices label="Attention reasons" options={supportReasons} selected={reasons} onChange={setReasons}
+          maxSelections={5} hint="Select up to 5 relevant reasons"/>
+        <Field label="Follow-up date" span><input name="follow_up_date" type="date" defaultValue={current?.follow_up_date||''}/></Field>
+      </>}
+      <Field label={needsAttention?'Internal support note':'Resolution note'} hint="Optional; visible to authorized school staff" span>
+        <textarea name="note" defaultValue="" placeholder={needsAttention?'Add relevant context or the planned support action...':'Explain why the concern is resolved or confirm the student is on track...'}/></Field>
       {error&&<div className="span"><Notice tone="danger">{error}</Notice></div>}
       <div className="form-actions span"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button type="submit" disabled={saving}>{saving?'Saving...':'Add observation'}</Button></div>
+        <Button type="submit" disabled={saving}>{saving?'Saving...':'Save support status'}</Button></div>
+    </form>
+  </Modal>
+}
+
+function ObservationEditor({row,observation,profileId,onClose,onSaved}){
+  const initialStrengths=parseObservationFeedback(observation?.strengths,observationOptions.strengths)
+  const initialDevelopment=parseObservationFeedback(observation?.development_areas,observationOptions.development)
+  const initialRecommendations=parseObservationFeedback(observation?.recommendation,observationOptions.recommendations)
+  const [saving,setSaving]=useState(false),[error,setError]=useState('')
+  const [strengths,setStrengths]=useState(initialStrengths.selections),[developmentAreas,setDevelopmentAreas]=useState(initialDevelopment.selections)
+  const [recommendations,setRecommendations]=useState(initialRecommendations.selections)
+  const submit=async e=>{
+    e.preventDefault();setSaving(true);setError('');const v=Object.fromEntries(new FormData(e.currentTarget))
+    const strengthFeedback=observationFeedback(strengths,v.strengths_note)
+    const developmentFeedback=observationFeedback(developmentAreas,v.development_note)
+    const recommendationFeedback=observationFeedback(recommendations,v.recommendation_note)
+    if(!strengthFeedback&&!developmentFeedback&&!recommendationFeedback){
+      setError('Add at least one selection or some free-text feedback before saving.');setSaving(false);return
+    }
+    const payload={strengths:strengthFeedback,
+      development_areas:developmentFeedback,recommendation:recommendationFeedback,
+      observation_date:v.observation_date,visibility:v.visibility
+    }
+    const r=observation
+      ? await supabase.from('student_development_notes').update(payload).eq('id',observation.id)
+      : await supabase.from('student_development_notes').insert({
+        ...payload,school_id:row.school_id,batch_id:row.batch_id,enrollment_id:row.id,author_trainer_profile_id:profileId,
+      })
+    if(r.error)setError(r.error.message);else onSaved();setSaving(false)
+  }
+  return <Modal title={observation?'Edit development observation':'Add development observation'} subtitle={row.students?.student_name+' - '+row.batches?.batch_code} onClose={onClose}>
+    <form className="form-grid" onSubmit={submit}>
+      <Field label="Observation date"><input name="observation_date" type="date" required defaultValue={observation?.observation_date||new Date().toISOString().slice(0,10)}/></Field>
+      <Field label="Visibility"><select name="visibility" defaultValue={observation?.visibility||'school_staff'}><option value="school_staff">School staff</option><option value="dashboard">Dashboard</option><option value="seedlore_only">Seedlore only</option></select></Field>
+      <ObservationChoices label="Strengths" options={observationOptions.strengths} selected={strengths} onChange={setStrengths}/>
+      <Field label="Additional strengths feedback" hint="Optional student-specific context" span><textarea name="strengths_note" defaultValue={initialStrengths.note} placeholder="Add details about the selected strengths..."/></Field>
+      <ObservationChoices label="Development areas" options={observationOptions.development} selected={developmentAreas} onChange={setDevelopmentAreas}/>
+      <Field label="Additional development feedback" hint="Optional student-specific context" span><textarea name="development_note" defaultValue={initialDevelopment.note} placeholder="Add details about the selected development areas..."/></Field>
+      <ObservationChoices label="Recommendations" options={observationOptions.recommendations} selected={recommendations} onChange={setRecommendations}/>
+      <Field label="Additional recommendation" hint="Optional student-specific context" span><textarea name="recommendation_note" defaultValue={initialRecommendations.note} placeholder="Add a specific next step or recommendation..."/></Field>
+      {error&&<div className="span"><Notice tone="danger">{error}</Notice></div>}
+      <div className="form-actions span"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="submit" disabled={saving}>{saving?'Saving...':observation?'Save changes':'Add observation'}</Button></div>
     </form>
   </Modal>
 }
 
 export function DevelopmentPage(){
-  const {schoolId,role,profileId}=useAuth()
+  const {schoolId,role,profileId,schools}=useAuth()
   const [rows,setRows]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState('')
-  const [editing,setEditing]=useState(null),[search,setSearch]=useState('')
+  const [editing,setEditing]=useState(null),[supportEditing,setSupportEditing]=useState(null),[search,setSearch]=useState(''),[batchFilter,setBatchFilter]=useState('')
+  const [clearingFeedback,setClearingFeedback]=useState('')
   const canAddObservation=['seedlore_super_admin','seedlore_trainer'].includes(role)
+  const canDownloadBatchReport=['seedlore_super_admin','seedlore_admin','school_teacher'].includes(role)
   const load=async()=>{
     setLoading(true);setError('')
-    const r=await supabase.rpc('school_student_outcomes',{p_school_id:schoolId})
-    if(r.error)setError(r.error.message);else setRows((r.data||[]).map(x=>({
-      ...x,students:{student_name:x.student_name},batches:{batch_code:x.batch_code},
-      student_development_notes:(x.development_notes||[]).map(n=>({...n,profiles:{full_name:n.author_name}}))
-    })))
+    const [outcomesResult,supportResult,notesResult]=await Promise.all([
+      supabase.rpc('school_student_outcomes',{p_school_id:schoolId}),
+      supabase.from('student_support_updates').select(
+        'id,enrollment_id,attention_level,reasons,note,follow_up_date,created_at,profiles:profiles!student_support_updates_created_by_fkey(full_name)'
+      ).eq('school_id',schoolId).order('created_at',{ascending:false}),
+      supabase.from('student_development_notes').select(
+        'id,enrollment_id,author_trainer_profile_id,strengths,development_areas,recommendation,observation_date,visibility,created_at,profiles:profiles!student_development_notes_author_trainer_profile_id_fkey(full_name)'
+      ).eq('school_id',schoolId).is('archived_at',null).order('observation_date',{ascending:false}).order('created_at',{ascending:false}),
+    ])
+    if(outcomesResult.error)setError(outcomesResult.error.message);else{
+      const latestSupport=new Map()
+      ;(supportResult.data||[]).forEach((item)=>{if(!latestSupport.has(item.enrollment_id))latestSupport.set(item.enrollment_id,item)})
+      const notesByEnrollment=new Map()
+      ;(notesResult.data||[]).forEach((item)=>notesByEnrollment.set(item.enrollment_id,[...(notesByEnrollment.get(item.enrollment_id)||[]),item]))
+      setRows((outcomesResult.data||[]).map(x=>({
+        ...x,students:{student_name:x.student_name},batches:{batch_code:x.batch_code},latest_support:latestSupport.get(x.id)||null,
+        student_development_notes:notesResult.error
+          ?(x.development_notes||[]).map(n=>({...n,profiles:{full_name:n.author_name}}))
+          :(notesByEnrollment.get(x.id)||[])
+      })))
+      if(supportResult.error)setError('Student support statuses could not be loaded: '+supportResult.error.message)
+      else if(notesResult.error)setError('Observation editing details could not be loaded: '+notesResult.error.message)
+    }
     setLoading(false)
   }
   useEffect(()=>{if(schoolId)load();else setLoading(false)},[schoolId])
-  const filtered=rows.filter(r=>!search||[r.students?.student_name,r.batches?.batch_code].some(v=>contains(v,search)))
-  return <><PageHeader eyebrow="STUDENT INSIGHT" title="Strengths & development"
-    description="Trainer observations shared with assigned teachers and school management."/>
-    <FilterBar count={filtered.length} onClear={()=>setSearch('')}><FilterField label="Search" wide>
-      <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Student or batch"/></FilterField></FilterBar>
+  const clearFeedback=async(row)=>{
+    const count=(row.student_development_notes||[]).length
+    if(!count)return
+    if(!confirm(`Permanently remove all ${count} development observation${count===1?'':'s'} for ${row.students?.student_name}? This cannot be undone.`))return
+    setClearingFeedback(row.id);setError('')
+    const result=await supabase.from('student_development_notes').delete().eq('enrollment_id',row.id)
+    if(result.error)setError(result.error.message);else await load()
+    setClearingFeedback('')
+  }
+  const batchOptions=[...new Map(rows.map((row)=>[row.batch_id,{id:row.batch_id,code:row.batch_code,name:row.batch_name}])).values()]
+    .sort((a,b)=>a.code.localeCompare(b.code))
+  const selectedBatch=batchOptions.find((batch)=>batch.id===batchFilter)
+  const batchReportRows=batchFilter?rows.filter((row)=>row.batch_id===batchFilter):[]
+  const filtered=rows.filter(r=>(!batchFilter||r.batch_id===batchFilter)
+    &&(!search||[r.students?.student_name,r.batches?.batch_code].some(v=>contains(v,search))))
+  const schoolName=schools.find((school)=>school.id===schoolId)?.name||'Selected school'
+  return <div className="development-print"><div className="development-screen"><PageHeader eyebrow="STUDENT INSIGHT" title="Strengths & development"
+    description="Trainer observations and student support status shared with assigned teachers and school management."
+    actions={canDownloadBatchReport&&<Button variant="secondary" icon={Printer} disabled={!batchFilter||!batchReportRows.length}
+      onClick={()=>window.print()}>Download batch PDF</Button>}/>
+    <FilterBar count={filtered.length} onClear={()=>{setSearch('');setBatchFilter('')}}><FilterField label="Batch">
+      <select value={batchFilter} onChange={(event)=>setBatchFilter(event.target.value)}><option value="">All batches</option>
+        {batchOptions.map((batch)=><option key={batch.id} value={batch.id}>{batch.code} - {batch.name}</option>)}</select></FilterField>
+      <FilterField label="Search" wide><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Student or batch"/></FilterField></FilterBar>
     {error&&<Notice tone="danger">{error}</Notice>}
-    {loading?<Loading/>:<div className="card-grid">{filtered.map(row=><Panel key={row.id}
+    {loading?<Loading/>:<div className="card-grid">{filtered.map(row=>{
+      const support=attentionLevels[row.latest_support?.attention_level||'on_track']||attentionLevels.on_track
+      return <Panel key={row.id} className={'student-support-card support-'+(row.latest_support?.attention_level||'on_track')}
       title={row.students?.student_name} subtitle={row.batches?.batch_code}
-      action={canAddObservation&&<Button icon={ClipboardPlus} onClick={()=>setEditing(row)}>Add observation</Button>}>
+      action={<div className="card-actions"><Badge tone={support.tone}>{support.label}</Badge>
+        {canAddObservation&&<><Button variant="secondary" onClick={()=>setSupportEditing(row)}>Update support</Button>
+          <Button icon={ClipboardPlus} onClick={()=>setEditing({row,observation:null})}>Add observation</Button></>}
+        {role==='seedlore_super_admin'&&(row.student_development_notes||[]).length>0&&
+          <Button variant="danger-table" icon={Trash2} disabled={clearingFeedback===row.id} onClick={()=>clearFeedback(row)}>
+            {clearingFeedback===row.id?'Clearing...':'Clear feedback'}</Button>}
+      </div>}>
+      {row.latest_support&&<div className="student-support-summary">
+        {row.latest_support.reasons?.length>0&&<p><strong>Attention reasons:</strong> {row.latest_support.reasons.join(', ')}</p>}
+        {row.latest_support.note&&<p><strong>Support note:</strong> {row.latest_support.note}</p>}
+        {row.latest_support.follow_up_date&&<p><strong>Follow-up:</strong> {formatDate(row.latest_support.follow_up_date)}</p>}
+        <small>Updated {formatDate(row.latest_support.created_at)} by {row.latest_support.profiles?.full_name||'Seedlore team'}</small>
+      </div>}
       {(row.student_development_notes||[]).length?<div className="timeline-list">{row.student_development_notes.map(n=><article key={n.id}>
-        <header><b>{formatDate(n.observation_date)}</b><Badge>{n.visibility}</Badge></header>
+        <header><b>{formatDate(n.observation_date)}</b><div className="row-actions"><Badge>{n.visibility}</Badge>
+          {(role==='seedlore_super_admin'||(role==='seedlore_trainer'&&n.author_trainer_profile_id===profileId))&&
+            <Button variant="table" icon={Edit3} onClick={()=>setEditing({row,observation:n})}>Edit</Button>}</div></header>
         {n.strengths&&<p><strong>Strengths:</strong> {n.strengths}</p>}
         {n.development_areas&&<p><strong>Development:</strong> {n.development_areas}</p>}
         {n.recommendation&&<p><strong>Recommendation:</strong> {n.recommendation}</p>}
         <small>By {n.profiles?.full_name||'Trainer'}</small>
       </article>)}</div>:<Empty title="No observations yet"/>}
-    </Panel>)}</div>}
-    {editing&&<ObservationEditor row={editing} profileId={profileId} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);load()}}/>}
-  </>
+    </Panel>})}</div>}
+    {editing&&<ObservationEditor row={editing.row} observation={editing.observation} profileId={profileId}
+      onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);load()}}/>}
+    {supportEditing&&<SupportEditor row={supportEditing} profileId={profileId} onClose={()=>setSupportEditing(null)}
+      onSaved={()=>{setSupportEditing(null);load()}}/>}
+  </div>
+  {batchFilter&&<section className="print-only development-batch-report">
+    <header className="print-report-head"><b>Seedlore Schools Portal</b><h1>Student Insight Report</h1>
+      <p>{schoolName} | {selectedBatch?.code} - {selectedBatch?.name}</p>
+      <small>{batchReportRows.length} student{batchReportRows.length===1?'':'s'} | Generated {new Date().toLocaleString()}</small>
+    </header>
+    <div className="development-report-students">{batchReportRows.map((row)=>{
+      const support=attentionLevels[row.latest_support?.attention_level||'on_track']||attentionLevels.on_track
+      return <article key={row.id} className={'development-report-student support-'+(row.latest_support?.attention_level||'on_track')}>
+        <header><div><h2>{row.students?.student_name}</h2><small>{row.batches?.batch_code}</small></div><strong>{support.label}</strong></header>
+        {row.latest_support&&<section><h3>Support status</h3>
+          {row.latest_support.reasons?.length>0&&<p><b>Reasons:</b> {row.latest_support.reasons.join(', ')}</p>}
+          {row.latest_support.note&&<p><b>Note:</b> {row.latest_support.note}</p>}
+          {row.latest_support.follow_up_date&&<p><b>Follow-up:</b> {formatDate(row.latest_support.follow_up_date)}</p>}
+        </section>}
+        {(row.student_development_notes||[]).length?<section><h3>Development observations</h3>
+          {row.student_development_notes.map((note)=><div className="development-report-observation" key={note.id}>
+            <h4>{formatDate(note.observation_date)} | By {note.profiles?.full_name||'Seedlore team'}</h4>
+            {note.strengths&&<p><b>Strengths:</b> {note.strengths}</p>}
+            {note.development_areas&&<p><b>Development areas:</b> {note.development_areas}</p>}
+            {note.recommendation&&<p><b>Recommendations:</b> {note.recommendation}</p>}
+          </div>)}</section>:<p className="development-report-empty">No development observations recorded.</p>}
+      </article>
+    })}</div>
+  </section>}
+  </div>
 }
 
 export function ActionCenterPage(){

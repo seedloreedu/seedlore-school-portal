@@ -131,6 +131,8 @@ export default function SchoolSummaryDrawer({ open, schoolId, onClose }) {
 
             <section className="summary-contacts">
               <ContactCard title="Seedlore primary contact" contact={summary.seedlore_contact}/>
+              {(summary.additional_seedlore_contacts || []).map((contact, index) =>
+                <ContactCard key={'seedlore-' + index} title={'Additional Seedlore contact ' + (index + 1)} contact={contact}/>)}
               <ContactCard title="School primary contact" contact={summary.school_contact}/>
               {(summary.additional_school_contacts || []).map((contact, index) =>
                 <ContactCard key={contact.id} title={'Additional school contact ' + (index + 1)} contact={contact}/>)}
