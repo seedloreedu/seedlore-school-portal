@@ -66,7 +66,7 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
     const loadSeedloreContacts = async () => {
       setSeedloreContactsLoading(true)
       const { data, error: loadError } = await supabase.from('profiles')
-        .select('id,full_name,email,phone_number,platform_roles!inner(role)')
+        .select('id,full_name,email,phone_number,platform_roles:platform_roles!platform_roles_profile_id_fkey!inner(role)')
         .eq('status','active')
         .in('platform_roles.role',['seedlore_super_admin','seedlore_admin','seedlore_trainer'])
         .order('full_name')

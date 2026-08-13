@@ -470,7 +470,7 @@ export function BatchesPage() {
   const state = useRows(async () => {
     if (!schoolId) return []
     const { data, error } = await supabase.from('batches')
-      .select('*,batch_classes(class_id,school_classes(id,class_code,display_name,grade,section)),academic_periods(academic_year,term_name),courses(id,name),batch_teachers(teacher_membership_id,school_memberships!batch_teachers_teacher_membership_id_fkey(profiles!school_memberships_profile_id_fkey(full_name))),batch_trainers(trainer_profile_id,profiles!batch_trainers_trainer_profile_id_fkey(full_name)),batch_projects(project_id)')
+      .select('*,batch_classes(class_id,school_classes(id,class_code,display_name,grade,section)),academic_periods(academic_year,term_name),courses(id,name),batch_teachers(teacher_membership_id,school_memberships!batch_teachers_teacher_membership_id_fkey(profiles!school_memberships_profile_id_fkey(full_name))),batch_trainers(trainer_profile_id,is_lead,profiles!batch_trainers_trainer_profile_id_fkey(full_name)),batch_projects(project_id)')
       .eq('school_id', schoolId).is('archived_at', null).order('starts_on')
     if (error) throw error
     return data

@@ -23,7 +23,11 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
   const [academicPeriodId, setAcademicPeriodId] = useState(batch?.academic_period_id || '')
   const [courseId, setCourseId] = useState(batch?.course_id || '')
   const [selectedTeachers, setSelectedTeachers] = useState((batch?.batch_teachers || []).map((item) => item.teacher_membership_id))
-  const [selectedTrainer, setSelectedTrainer] = useState(batch?.batch_trainers?.[0]?.trainer_profile_id || '')
+  const initialTrainerIds = (batch?.batch_trainers || []).map((item) => item.trainer_profile_id)
+  const [selectedTrainers, setSelectedTrainers] = useState(initialTrainerIds)
+  const [leadTrainer, setLeadTrainer] = useState(
+    batch?.batch_trainers?.find((item) => item.is_lead)?.trainer_profile_id || initialTrainerIds[0] || '',
+  )
   const [selectedProjects, setSelectedProjects] = useState((batch?.batch_projects || []).map((item) => item.project_id))
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -97,6 +101,14 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
     setSelectedTeachers((current) => current.filter((id) => eligibleTeachers.some((teacher) => teacher.id === id)))
   }, [eligibleTeachers, loading])
 
+  useEffect(() => {
+    if (!selectedTrainers.length) {
+      if (leadTrainer) setLeadTrainer('')
+    } else if (!selectedTrainers.includes(leadTrainer)) {
+      setLeadTrainer(selectedTrainers[0])
+    }
+  }, [selectedTrainers, leadTrainer])
+
   const changePeriod = (nextPeriodId) => {
     setAcademicPeriodId(nextPeriodId)
     setSelectedClassIds((current) => current.filter((id) => classes.some((item) => item.id === id && item.academic_period_id === nextPeriodId)))
@@ -118,6 +130,9 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
     event.preventDefault(); setSaving(true); setError('')
     const values = Object.fromEntries(new FormData(event.currentTarget))
     if (!selectedClassIds.length) { setError('Select at least one active class.'); setSaving(false); return }
+    if (selectedTrainers.length && !selectedTrainers.includes(leadTrainer)) {
+      setError('Select one of the assigned trainers as the lead trainer.'); setSaving(false); return
+    }
     if (!values.schedule_start_time && values.schedule_end_time || values.schedule_start_time && !values.schedule_end_time) {
       setError('Provide both schedule start and end time, or leave both empty.'); setSaving(false); return
     }
@@ -161,12 +176,8 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
       const removeClassResult = await supabase.from('batch_classes').delete().eq('batch_id', batchId).in('class_id', removedClassIds)
       if (removeClassResult.error) { setError(removeClassResult.error.message); setSaving(false); return }
     }
-    const removeResults = await Promise.all([
-      supabase.from('batch_teachers').delete().eq('batch_id', batchId),
-      supabase.from('batch_trainers').delete().eq('batch_id', batchId),
-    ])
-    const removeError = removeResults.find((result) => result.error)?.error
-    if (removeError) { setError(removeError.message); setSaving(false); return }
+    const removeTeacherResult = await supabase.from('batch_teachers').delete().eq('batch_id', batchId)
+    if (removeTeacherResult.error) { setError(removeTeacherResult.error.message); setSaving(false); return }
 
     if (selectedTeachers.length) {
       const teacherResult = await supabase.from('batch_teachers').insert(selectedTeachers.map((membershipId) => ({
@@ -175,12 +186,19 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
       if (teacherResult.error) { setError(teacherResult.error.message); setSaving(false); return }
     }
 
-    if (selectedTrainer) {
-      const trainerResult = await supabase.from('batch_trainers').insert({
-        batch_id: batchId, school_id: schoolId, trainer_profile_id: selectedTrainer,
-        is_lead: true, assigned_by: profileId,
-      })
+    if (selectedTrainers.length) {
+      const trainerResult = await supabase.from('batch_trainers').upsert(selectedTrainers.map((trainerProfileId) => ({
+        batch_id: batchId, school_id: schoolId, trainer_profile_id: trainerProfileId,
+        is_lead: trainerProfileId === leadTrainer, assigned_by: profileId,
+      })), { onConflict: 'batch_id,trainer_profile_id' })
       if (trainerResult.error) { setError(trainerResult.error.message); setSaving(false); return }
+    }
+    const previousTrainerIds = (batch?.batch_trainers || []).map((item) => item.trainer_profile_id)
+    const removedTrainerIds = previousTrainerIds.filter((id) => !selectedTrainers.includes(id))
+    if (removedTrainerIds.length) {
+      const removeTrainerResult = await supabase.from('batch_trainers').delete()
+        .eq('batch_id', batchId).in('trainer_profile_id', removedTrainerIds)
+      if (removeTrainerResult.error) { setError(removeTrainerResult.error.message); setSaving(false); return }
     }
 
     const previousProjectIds = (batch?.batch_projects || []).map((item) => item.project_id)
@@ -246,8 +264,22 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
         })}</div> : <Empty title="No eligible teachers" detail="Assign a School Teacher to this class from People & Access first."/>}
       </section>
 
-      <Field label="Lead Seedlore trainer" span><select value={selectedTrainer} onChange={(event) => setSelectedTrainer(event.target.value)}>
-        <option value="">No trainer assigned</option>{trainers.map((trainer) => <option key={trainer.profile_id} value={trainer.profile_id}>{trainer.profiles?.full_name}</option>)}
+      <section className="assignment-section span">
+        <header><div><Check size={18}/><span><strong>Assigned Seedlore trainers</strong><small>Select every trainer who will deliver this batch.</small></span></div><b>{selectedTrainers.length} selected</b></header>
+        {trainers.length ? <div className="assignment-grid">{trainers.map((trainer) => {
+          const checked = selectedTrainers.includes(trainer.profile_id)
+          return <button type="button" key={trainer.profile_id} className={'assignment-option ' + (checked ? 'selected' : '')}
+            onClick={() => toggle(setSelectedTrainers, trainer.profile_id)}>
+            <span className="assignment-check">{checked && <Check size={14}/>}</span><span><strong>{trainer.profiles?.full_name}</strong>
+              <small>{leadTrainer === trainer.profile_id ? 'Lead trainer' : 'Assigned to this school'}</small></span>
+          </button>
+        })}</div> : <Empty title="No eligible trainers" detail="Assign an active Seedlore Trainer to this school first."/>}
+      </section>
+      <Field label="Lead Seedlore trainer" hint="The lead must be one of the assigned trainers" span><select value={leadTrainer}
+        onChange={(event) => setLeadTrainer(event.target.value)} disabled={!selectedTrainers.length} required={selectedTrainers.length > 0}>
+        <option value="">{selectedTrainers.length ? 'Select lead trainer' : 'No trainers assigned'}</option>
+        {trainers.filter((trainer) => selectedTrainers.includes(trainer.profile_id)).map((trainer) =>
+          <option key={trainer.profile_id} value={trainer.profile_id}>{trainer.profiles?.full_name}</option>)}
       </select></Field>
 
       <section className="assignment-section span">
@@ -260,7 +292,7 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
         })}</div> : <Empty title="No course projects" detail="Create active projects for the selected course first."/>}
       </section>
 
-      <div className="span"><Notice>Saving synchronizes the selected teachers, lead trainer and course projects with this batch.</Notice></div>
+      <div className="span"><Notice>Saving synchronizes the selected teachers, assigned trainers, lead trainer and course projects with this batch.</Notice></div>
       {error && <div className="span"><Notice tone="danger">{error}</Notice></div>}
       <div className="form-actions span"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
         <Button type="submit" icon={batch ? Save : BookOpenCheck} disabled={saving}>{saving ? 'Saving batch...' : batch ? 'Save batch' : 'Create batch'}</Button></div>
