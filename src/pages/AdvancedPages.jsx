@@ -1,6 +1,7 @@
 ﻿import { useEffect, useMemo, useState } from 'react'
 import { Award, BellRing, CalendarClock, ClipboardPlus, Edit3, Plus, RefreshCw, School, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { invitationRedirectUrl } from '../lib/appUrl'
 import { useAuth } from '../context/AuthContext'
 import { Badge, Button, DataTable, Empty, Field, FilterBar, FilterField, Loading, Modal, Notice, PageHeader, Panel } from '../components/UI'
 import { formatDate, labelize } from '../lib/format'
@@ -18,12 +19,14 @@ function TrainerEditor({trainer,onClose,onSaved}){
     if(phoneNumber&&(!phonePattern.test(phoneNumber)||phoneDigits.length<7||phoneDigits.length>15)){
       setError('Phone number must contain 7-15 digits and may use a leading +, spaces, hyphens and parentheses.');setSaving(false);return
     }
+    let redirectTo
+    try{redirectTo=invitationRedirectUrl()}catch(redirectError){setError(redirectError.message);setSaving(false);return}
     const r=await supabase.functions.invoke('manage-trainer',{body:{
       trainer_id:trainer?.id,email:v.email,full_name:v.full_name,
       phone_number:phoneNumber||null,trainer_code:v.trainer_code,
       expertise:v.expertise.split(',').map(x=>x.trim()).filter(Boolean),
       qualifications:v.qualifications,availability_notes:v.availability_notes,
-      joining_date:v.joining_date||null,status:v.status,redirect_to:window.location.origin
+      joining_date:v.joining_date||null,status:v.status,redirect_to:redirectTo
     }})
     let responseError=r.data?.error||''
     if(!responseError&&r.error?.context?.clone){

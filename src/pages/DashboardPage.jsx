@@ -81,8 +81,8 @@ export default function DashboardPage() {
 
   const summary = data?.summary || {}
   const batches = data?.batches || []
-  const recentSessions = useMemo(() =>
-    [...(data?.sessions || [])].sort((a,b) => new Date(b.planned_starts_at) - new Date(a.planned_starts_at)).slice(0, 7),
+  const dashboardSessions = useMemo(() =>
+    [...(data?.sessions || [])].sort((a,b) => new Date(a.planned_starts_at) - new Date(b.planned_starts_at)),
   [data])
   const printFilters = [
     academicPeriodId && `Period: ${academicPeriods.find(p=>p.id===academicPeriodId)?.academic_year || 'Selected period'}`,
@@ -112,7 +112,7 @@ export default function DashboardPage() {
     {error && <div className="notice danger"><AlertCircle size={18}/>{error}</div>}
     <FilterBar count={batches.length} onClear={clearFilters}>
       <FilterField label="Academic period"><select value={academicPeriodId} onChange={(event) => setAcademicPeriodId(event.target.value)}><option value="">All periods</option>{academicPeriods.map((period) => <option key={period.id} value={period.id}>{period.academic_year} - {period.term_name}{period.is_current ? ' (current)' : ''}</option>)}</select></FilterField>
-      <FilterField label="Grade"><select value={grade} onChange={(event) => setGrade(event.target.value)}><option value="">All grades</option>{[6,7,8,9,10,11,12].map((item) => <option key={item} value={item}>Class {item}</option>)}</select></FilterField>
+      <FilterField label="Grade"><select value={grade} onChange={(event) => setGrade(event.target.value)}><option value="">All grades</option>{[1,2,3,4,5,6,7,8,9,10,11,12].map((item) => <option key={item} value={item}>Class {item}</option>)}</select></FilterField>
       <FilterField label="Batch"><select value={batchId} onChange={(event) => setBatchId(event.target.value)}><option value="">All batches</option>{batchOptions.map((batch) => <option key={batch.id} value={batch.id}>{batch.code}</option>)}</select></FilterField>
       <FilterField label="From"><input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)}/></FilterField>
       <FilterField label="To"><input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)}/></FilterField>
@@ -130,7 +130,7 @@ export default function DashboardPage() {
         action={<span className="panel-link">{batches.length} batches <ArrowUpRight size={15}/></span>}>
         {batches.length ? <div className="batch-list">{batches.map((batch) =>
           <div className="batch-row" key={batch.id}>
-            <div className="batch-identity"><div className="batch-grade">{batch.grade}</div>
+            <div className="batch-identity"><div className="batch-grade">{batch.grades?.join(', ') || batch.grade}</div>
               <div><strong>{batch.code}</strong><span>{batch.course}</span></div></div>
             <Badge>{batch.status}</Badge>
             <div className="batch-metric"><span>Students</span><b>{batch.enrolled}/{batch.capacity}</b></div>
@@ -153,8 +153,8 @@ export default function DashboardPage() {
     </div>
 
     <div className="dashboard-row split-even">
-      <Panel title="Session-wise progress" subtitle="Latest planned and completed sessions">
-        {recentSessions.length ? <div className="session-list">{recentSessions.map((session) =>
+      <Panel title="Session-wise progress" subtitle={`All ${dashboardSessions.length} planned and completed sessions`}>
+        {dashboardSessions.length ? <div className="session-list dashboard-session-list">{dashboardSessions.map((session) =>
           <div key={session.id} className="session-row">
             <div className={'session-index ' + session.status}>{session.session_number}</div>
             <div><strong>{session.topic}</strong><span>{session.batch_code} | {formatDate(session.planned_starts_at, true)}</span></div>

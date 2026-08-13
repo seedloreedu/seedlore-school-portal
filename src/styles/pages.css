@@ -14,14 +14,16 @@
 .dashboard-row.split-wide.reverse { grid-template-columns: minmax(0,1.45fr) minmax(320px,1fr); }
 .dashboard-row.split-even { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .batch-list { display: grid; }
-.batch-row { display: grid; grid-template-columns: minmax(150px,1.25fr) 85px 65px minmax(100px,1fr) 68px; gap: 13px; align-items: center; min-height: 56px; border-bottom: 1px solid #edf0f4; }
+.batch-row { display: grid; grid-template-columns: minmax(150px,1.25fr) minmax(125px,auto) 70px minmax(100px,1fr) 68px; gap: 13px; align-items: center; min-height: 56px; border-bottom: 1px solid #edf0f4; }
 .batch-row:last-child { border-bottom: 0; }
+.batch-row > .badge { justify-self: start; max-width: 100%; }
 .batch-identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.batch-grade { width: 31px; height: 31px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 7px; color: #2269c9; background: #eaf3ff; font-size: 12px; font-weight: 800; }
+.batch-grade { min-width: 31px; height: 31px; padding: 0 7px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 7px; color: #2269c9; background: #eaf3ff; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .batch-identity strong,.batch-identity span,.batch-score strong,.batch-score span,.batch-metric span,.batch-metric b { display: block; }
 .batch-identity strong { color: #2a354a; font-size: 12px; }.batch-identity span { color: #7f8a9c; font-size: 10px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .batch-metric span { color: #8792a3; font-size: 10px; }.batch-metric b { color: #4b586c; font-size: 12px; margin-top: 2px; }
 .batch-score { text-align: right; }.batch-score strong { color: #27354a; font-size: 12px; }.batch-score span { color: #818c9e; font-size: 10px; }
+.dashboard-session-list { max-height: 420px; overflow-y: auto; padding-right: 5px; scrollbar-gutter: stable; }
 .rings { display: flex; align-items: flex-start; justify-content: space-around; padding: 7px 0 20px; }
 .ring-item { display: flex; flex-direction: column; align-items: center; gap: 7px; color: #788397; font-size: 10px; }
 .ring { width: 66px; height: 66px; padding: 6px; border-radius: 50%; }

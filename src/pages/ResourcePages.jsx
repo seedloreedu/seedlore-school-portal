@@ -28,6 +28,191 @@ function useRows(load, deps = []) {
 
 function ErrorLine({ error }) { return error ? <Notice tone="danger">{error}</Notice> : null }
 
+function StudentDetailsEditor({ record, onClose, onSaved }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async (event) => {
+    event.preventDefault(); setError('')
+    const values = Object.fromEntries(new FormData(event.currentTarget))
+    const phoneNumber = values.phone_number.trim()
+    const digitCount = phoneNumber.replace(/\D/g, '').length
+    if (!/^\+?[0-9 ()-]+$/.test(phoneNumber) || digitCount < 10 || digitCount > 15) {
+      setError('Enter a valid phone number containing 10-15 digits.'); return
+    }
+
+    setSaving(true)
+    const table = record.type === 'student' ? 'students' : 'student_nominations'
+    const payload = {
+      student_name: values.student_name.trim(),
+      phone_number: phoneNumber,
+      class_teacher_name: values.class_teacher_name.trim() || null,
+      strengths: values.strengths.trim() || null,
+      areas_for_development: values.areas_for_development.trim() || null,
+      special_notes: values.special_notes.trim() || null,
+    }
+    if (record.type === 'nomination') payload.consent_status = values.consent_status
+    const result = await supabase.from(table).update(payload).eq('id', record.id)
+    if (result.error) setError(result.error.message)
+    else await onSaved()
+    setSaving(false)
+  }
+
+  return <Modal title="Edit student details" subtitle={record.student_name} onClose={onClose} wide>
+    <form className="form-grid" onSubmit={submit}>
+      <Field label="Student name"><input name="student_name" required minLength="2" defaultValue={record.student_name}/></Field>
+      <Field label="Phone number" hint="10-15 digits">
+        <input name="phone_number" type="tel" inputMode="tel" autoComplete="tel" maxLength="20" required defaultValue={record.phone_number}/>
+      </Field>
+      <Field label="Class teacher name" span><input name="class_teacher_name" defaultValue={record.class_teacher_name || ''}/></Field>
+      {record.type === 'nomination' && <Field label="Consent status" span><select name="consent_status" defaultValue={record.consent_status}>
+        <option value="pending">Pending</option><option value="received">Received</option>
+        <option value="not_required">Not required</option><option value="declined">Declined</option>
+      </select></Field>}
+      <Field label="Strengths" span><textarea name="strengths" rows="2" defaultValue={record.strengths || ''}/></Field>
+      <Field label="Areas for development" span><textarea name="areas_for_development" rows="2" defaultValue={record.areas_for_development || ''}/></Field>
+      <Field label="Special notes" span><textarea name="special_notes" rows="2" defaultValue={record.special_notes || ''}/></Field>
+      {error && <div className="span"><Notice tone="danger">{error}</Notice></div>}
+      <div className="form-actions span"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="submit" icon={Edit3} disabled={saving}>{saving ? 'Saving...' : 'Save student details'}</Button></div>
+    </form>
+  </Modal>
+}
+
+function NominationConsentEditor({ nomination, onClose, onSaved }) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async (event) => {
+    event.preventDefault(); setSaving(true); setError('')
+    const values = Object.fromEntries(new FormData(event.currentTarget))
+    const result = await supabase.from('student_nominations')
+      .update({ consent_status: values.consent_status }).eq('id', nomination.id)
+    if (result.error) setError(result.error.message)
+    else await onSaved()
+    setSaving(false)
+  }
+
+  return <Modal title="Record student consent" subtitle={nomination.student_name} onClose={onClose}>
+    <form className="form-grid" onSubmit={submit}>
+      <Field label="Consent status" span><select name="consent_status" defaultValue={nomination.consent_status}>
+        <option value="received">Received</option>
+        <option value="not_required">Not required</option>
+        <option value="pending">Pending</option>
+        <option value="declined">Declined</option>
+      </select></Field>
+      <div className="span"><Notice>Approve and enroll becomes available only when consent is Received or Not required.</Notice></div>
+      {error && <div className="span"><Notice tone="danger">{error}</Notice></div>}
+      <div className="form-actions span"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="submit" icon={Check} disabled={saving}>{saving ? 'Saving...' : 'Save consent status'}</Button></div>
+    </form>
+  </Modal>
+}
+
+function SessionPlannerModal({ batches, onClose, onGenerated }) {
+  const [batchId, setBatchId] = useState(batches[0]?.id || '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState(null)
+  const batch = batches.find((item) => item.id === batchId)
+
+  const generate = async () => {
+    if (!batchId) { setError('Select a batch.'); return }
+    setSaving(true); setError('')
+    const response = await supabase.rpc('generate_batch_sessions', { p_batch_id: batchId })
+    if (response.error) setError(response.error.message)
+    else {
+      setResult(response.data)
+      await onGenerated()
+    }
+    setSaving(false)
+  }
+
+  return <Modal title="Generate planned sessions" subtitle="Create the weekly delivery schedule from the batch plan." onClose={onClose}>
+    {!result ? <>
+      <div className="form-grid">
+        <Field label="Batch" span><select value={batchId} onChange={(event)=>setBatchId(event.target.value)}>
+          <option value="">Select batch</option>
+          {batches.map((item)=><option key={item.id} value={item.id}>{item.batch_code} - {item.name}</option>)}
+        </select></Field>
+      </div>
+      {batch && <Notice>
+        This will create up to {batch.planned_session_count} weekly sessions starting {formatDate(batch.starts_on)}.
+        Existing session numbers will be kept and only missing sessions will be generated.
+      </Notice>}
+      {!batches.length && <Notice tone="danger">No eligible assigned batches are available.</Notice>}
+      {error && <Notice tone="danger">{error}</Notice>}
+      <div className="form-actions"><Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button icon={Plus} onClick={generate} disabled={saving || !batchId}>{saving ? 'Generating...' : 'Generate sessions'}</Button></div>
+    </> : <div className="invite-result">
+      <Notice tone="success">{result.generated_count} session{result.generated_count === 1 ? '' : 's'} generated. {result.total_count} planned sessions now exist for this batch.</Notice>
+      <Button onClick={onClose}>Done</Button>
+    </div>}
+  </Modal>
+}
+
+const localDateTimeValue = (value) => {
+  if (!value) return ''
+  const date = new Date(value)
+  const offset = date.getTimezoneOffset() * 60000
+  return new Date(date.getTime() - offset).toISOString().slice(0,16)
+}
+
+function SessionEditorModal({ session, onClose, onSaved }) {
+  const [status, setStatus] = useState(session.status)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async (event) => {
+    event.preventDefault(); setSaving(true); setError('')
+    const values = Object.fromEntries(new FormData(event.currentTarget))
+    const plannedStartsAt = new Date(values.planned_starts_at)
+    if (Number.isNaN(plannedStartsAt.getTime())) {
+      setError('Enter a valid planned date and time.'); setSaving(false); return
+    }
+    const reason = values.cancellation_or_reschedule_reason.trim()
+    if (['rescheduled','cancelled'].includes(status) && !reason) {
+      setError('Provide a reason when a session is rescheduled or cancelled.'); setSaving(false); return
+    }
+    const duration = Number(values.planned_duration_minutes)
+    const payload = {
+      topic: values.topic.trim(),
+      intended_outcome: values.intended_outcome.trim() || null,
+      planned_starts_at: plannedStartsAt.toISOString(),
+      planned_duration_minutes: duration,
+      status,
+      cancellation_or_reschedule_reason: ['rescheduled','cancelled'].includes(status) ? reason : null,
+      delivered_outcome: values.delivered_outcome.trim() || null,
+    }
+    if (status === 'completed') {
+      payload.actual_starts_at = session.actual_starts_at || plannedStartsAt.toISOString()
+      payload.actual_duration_minutes = session.actual_duration_minutes || duration
+    }
+    const result = await supabase.from('sessions').update(payload).eq('id',session.id)
+    if (result.error) setError(result.error.message)
+    else await onSaved()
+    setSaving(false)
+  }
+
+  return <Modal title={`Edit session ${session.session_number}`} subtitle={`${session.batches?.batch_code} - ${session.batches?.name}`} onClose={onClose} wide>
+    <form className="form-grid" onSubmit={submit}>
+      <Field label="Topic" span><input name="topic" required minLength="2" defaultValue={session.topic}/></Field>
+      <Field label="Planned date and time"><input name="planned_starts_at" type="datetime-local" required defaultValue={localDateTimeValue(session.planned_starts_at)}/></Field>
+      <Field label="Planned duration (minutes)"><input name="planned_duration_minutes" type="number" min="15" max="480" required defaultValue={session.planned_duration_minutes}/></Field>
+      <Field label="Status" span><select value={status} onChange={(event)=>setStatus(event.target.value)}>
+        {['planned','completed','rescheduled','cancelled'].map((item)=><option key={item} value={item}>{labelize(item)}</option>)}
+      </select></Field>
+      {['rescheduled','cancelled'].includes(status) && <Field label="Reason" span><textarea name="cancellation_or_reschedule_reason" required rows="2" defaultValue={session.cancellation_or_reschedule_reason || ''}/></Field>}
+      {!['rescheduled','cancelled'].includes(status) && <input type="hidden" name="cancellation_or_reschedule_reason" value=""/>}
+      <Field label="Intended outcome" span><textarea name="intended_outcome" rows="2" defaultValue={session.intended_outcome || ''}/></Field>
+      <Field label="Delivered outcome" span><textarea name="delivered_outcome" rows="2" defaultValue={session.delivered_outcome || ''}/></Field>
+      {error && <div className="span"><Notice tone="danger">{error}</Notice></div>}
+      <div className="form-actions span"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="submit" icon={Edit3} disabled={saving}>{saving ? 'Saving...' : 'Save session'}</Button></div>
+    </form>
+  </Modal>
+}
+
 const contains = (value, query) => String(value || '').toLowerCase().includes(query.trim().toLowerCase())
 const dateKey = (value) => {
   if (!value) return ''
@@ -366,13 +551,18 @@ export function BatchesPage() {
 }
 
 export function NominationsPage() {
+  const nominationEligibleStatuses = ['nominations_open','selection_in_progress','ready_to_start','active']
   const { schoolId, role, portal } = useAuth()
+  const isSuperAdmin = role === 'seedlore_super_admin'
   const canCreate = role === 'school_teacher'
   const canApprove = ['school_teacher','seedlore_admin','seedlore_super_admin'].includes(role)
   const [open, setOpen] = useState(false)
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
   const [batches, setBatches] = useState([])
+  const [batchLoadError, setBatchLoadError] = useState('')
+  const [detailsEditor, setDetailsEditor] = useState(null)
+  const [consentEditor, setConsentEditor] = useState(null)
   const [nominationBatchId, setNominationBatchId] = useState('')
   const [search, setSearch] = useState('')
   const [batchFilter, setBatchFilter] = useState('')
@@ -412,10 +602,17 @@ export function NominationsPage() {
 
   useEffect(() => {
     if (!schoolId) return
-    supabase.from('batches').select('id,batch_code,name,class_id,status,batch_classes(class_id,school_classes(id,class_code,display_name))').eq('school_id', schoolId)
-      .in('status',['nominations_open','selection_in_progress','ready_to_start','active'])
-      .then(({ data }) => setBatches(data || []))
-  }, [schoolId])
+    setBatchLoadError('')
+    supabase.from('batches')
+      .select('id,batch_code,name,class_id,status,batch_classes(class_id,school_classes(id,class_code,display_name))')
+      .eq('school_id', schoolId).is('archived_at', null).order('batch_code')
+      .then(({ data, error }) => {
+        if (error) {
+          setBatches([])
+          setBatchLoadError('Assigned batches could not be loaded: ' + error.message)
+        } else setBatches(data || [])
+      })
+  }, [schoolId, open])
 
   const submit = async (event) => {
     event.preventDefault(); setSaving(true); setFormError('')
@@ -450,8 +647,21 @@ export function NominationsPage() {
     { key:'consent', label:'Consent', render:(r)=><Badge>{r.consent_status}</Badge> },
     { key:'status', label:'Nomination', render:(r)=><Badge>{r.status}</Badge> },
     { key:'submitted', label:'Submitted', render:(r)=>formatDate(r.submitted_at) },
-    { key:'actions', label:'', render:(r)=> canApprove && ['submitted','under_review','consent_pending','approved'].includes(r.status)
-      ? <Button variant="table" icon={Check} onClick={(e)=>{e.stopPropagation();approve(r.id)}} disabled={!['received','not_required'].includes(r.consent_status)}>Approve & enroll</Button> : null },
+    { key:'actions', label:'', render:(r)=> {
+      const canApproveRow = canApprove && ['submitted','under_review','consent_pending','approved'].includes(r.status)
+      if (!isSuperAdmin && !canApproveRow) return null
+      return <div className="table-actions">
+        {isSuperAdmin && r.status !== 'enrolled' && <Button variant="table" icon={Edit3} onClick={(event)=>{
+          event.stopPropagation(); setDetailsEditor({ type:'nomination', ...r })
+        }}>Edit details</Button>}
+        {canApproveRow && !['received','not_required'].includes(r.consent_status) && <Button variant="table" icon={Edit3} onClick={(event)=>{
+          event.stopPropagation(); setConsentEditor(r)
+        }}>Record consent</Button>}
+        {canApproveRow && <Button variant="table" icon={Check} onClick={(event)=>{event.stopPropagation();approve(r.id)}}
+          disabled={!['received','not_required'].includes(r.consent_status)}
+          title={!['received','not_required'].includes(r.consent_status) ? 'Record consent before enrolling this student.' : ''}>Approve & enroll</Button>}
+      </div>
+    } },
   ]
   return <>
     <PageHeader eyebrow="STUDENT INTAKE" title="Nominations" description="Teacher nominations, consent readiness, review and capacity-safe enrollment."
@@ -469,7 +679,15 @@ export function NominationsPage() {
     <Panel>{state.loading ? <Loading/> : <DataTable columns={columns} rows={filteredNominations} emptyTitle={state.rows.length ? 'No nominations match these filters' : 'No nominations found'}/>}</Panel>
     {open && <Modal title="Nominate a student" subtitle="Submit a student from one of your assigned classes to an eligible batch." onClose={()=>{setOpen(false);setNominationBatchId('')}}>
       <form onSubmit={submit} className="form-grid"><Field label="Batch" span><select name="batch_id" required value={nominationBatchId} onChange={(event)=>setNominationBatchId(event.target.value)}><option value="">Select batch</option>
-        {batches.map((b)=><option key={b.id} value={b.id}>{b.batch_code} - {b.name}</option>)}</select></Field>
+        {batches.map((b)=>{
+          const eligible = nominationEligibleStatuses.includes(b.status)
+          return <option key={b.id} value={b.id} disabled={!eligible}>{b.batch_code} - {b.name}{eligible ? '' : ` (${labelize(b.status)} - nominations not open)`}</option>
+        })}</select></Field>
+        {batchLoadError && <div className="span"><Notice tone="danger">{batchLoadError}</Notice></div>}
+        {!batchLoadError && batches.length === 0 && <div className="span"><Notice>No batches are assigned to your teacher account. Ask an administrator to assign you to a batch.</Notice></div>}
+        {!batchLoadError && batches.length > 0 && !batches.some((batch)=>nominationEligibleStatuses.includes(batch.status)) && <div className="span"><Notice>
+          Your assigned {batches.length === 1 ? 'batch is' : 'batches are'} not open for nominations yet. An administrator must change the batch status to Nominations Open.
+        </Notice></div>}
         <Field label="Student class" span><select name="class_id" required disabled={!nominationBatchId}><option value="">Select the student's class</option>{nominationClasses.map((schoolClass) => <option key={schoolClass.id} value={schoolClass.id}>{schoolClass.class_code || schoolClass.display_name}</option>)}</select></Field>
         <Field label="Student name"><input name="student_name" required minLength="2"/></Field>
         <Field label="Phone number"><input name="phone_number" required placeholder="+91..."/></Field>
@@ -481,13 +699,27 @@ export function NominationsPage() {
         <div className="form-actions span"><Button type="button" variant="secondary" onClick={()=>{setOpen(false);setNominationBatchId('')}}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Submitting...' : 'Submit nomination'}</Button></div>
       </form>
     </Modal>}
+    {detailsEditor && <StudentDetailsEditor
+      record={detailsEditor}
+      onClose={()=>setDetailsEditor(null)}
+      onSaved={async()=>{ setDetailsEditor(null); await state.refresh() }}/>
+    }
+    {consentEditor && <NominationConsentEditor
+      nomination={consentEditor}
+      onClose={()=>setConsentEditor(null)}
+      onSaved={async()=>{ setConsentEditor(null); await state.refresh() }}/>
+    }
   </>
 }
 
 export function DeliveryPage() {
   const { schoolId, role, profileId } = useAuth()
   const canDeliver = ['seedlore_super_admin','seedlore_admin','seedlore_trainer'].includes(role)
+  const canGenerateSessions = ['seedlore_super_admin','seedlore_trainer'].includes(role)
   const [attendance, setAttendance] = useState(null)
+  const [editingSession, setEditingSession] = useState(null)
+  const [plannerOpen, setPlannerOpen] = useState(false)
+  const [plannableBatches, setPlannableBatches] = useState([])
   const [search, setSearch] = useState('')
   const [batchFilter, setBatchFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -500,6 +732,16 @@ export function DeliveryPage() {
     if (error) throw error
     return data
   }, [schoolId])
+  useEffect(() => {
+    if (!schoolId || !canGenerateSessions) { setPlannableBatches([]); return }
+    supabase.from('batches')
+      .select('id,batch_code,name,starts_on,ends_on,schedule_day,schedule_start_time,schedule_end_time,timezone,planned_session_count,status')
+      .eq('school_id',schoolId).is('archived_at',null).order('batch_code')
+      .then(({ data, error }) => {
+        if (error) setPlannableBatches([])
+        else setPlannableBatches((data || []).filter((batch)=>!['completed','cancelled'].includes(batch.status)))
+      })
+  }, [schoolId, canGenerateSessions])
   const sessionOptions = useMemo(() => ({
     batches: [...new Map(state.rows.filter((item) => item.batches).map((item) => [item.batch_id, item.batches])).entries()],
     statuses: [...new Set(state.rows.map((item) => item.status))].filter(Boolean).sort(),
@@ -538,13 +780,15 @@ export function DeliveryPage() {
     {key:'duration',label:'Duration',render:(r)=>(r.actual_duration_minutes || r.planned_duration_minutes) + ' min'},
     {key:'status',label:'Status',render:(r)=><Badge>{r.status}</Badge>},
     {key:'action',label:'',render:(r)=>canDeliver ? <div className="table-actions">
+      <Button variant="table" icon={Edit3} onClick={()=>setEditingSession(r)}>Edit</Button>
       {r.status === 'planned' && <Button variant="table" icon={Check} onClick={()=>complete(r)}>Mark complete</Button>}
       {r.status === 'completed' && <Button variant="table" icon={ClipboardCheck} onClick={()=>setAttendance(r)}>Attendance</Button>}
     </div> : null},
   ]
   return <>
     <PageHeader eyebrow="PROGRAMME DELIVERY" title="Session delivery" description="Session schedule, completion and delivered learning outcomes."
-      actions={<Button variant="secondary" icon={RefreshCw} onClick={state.refresh}>Refresh</Button>}/>
+      actions={<>{canGenerateSessions && <Button icon={Plus} onClick={()=>setPlannerOpen(true)}>Generate planned sessions</Button>}
+        <Button variant="secondary" icon={RefreshCw} onClick={state.refresh}>Refresh</Button></>}/>
     <ErrorLine error={state.error}/>
     <FilterBar count={filteredSessions.length} onClear={clearFilters}>
       <FilterField label="Topic search" wide><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Session topic"/></FilterField>
@@ -556,11 +800,23 @@ export function DeliveryPage() {
     </FilterBar>
     <Panel>{state.loading?<Loading/>:<DataTable columns={columns} rows={filteredSessions} emptyTitle={state.rows.length ? 'No sessions match these filters' : 'No sessions planned'}/>}</Panel>
     {attendance && <AttendanceModal session={attendance} profileId={profileId} onClose={()=>setAttendance(null)}/>}
+    {editingSession && <SessionEditorModal
+      session={editingSession}
+      onClose={()=>setEditingSession(null)}
+      onSaved={async()=>{ setEditingSession(null); await state.refresh() }}/>
+    }
+    {plannerOpen && <SessionPlannerModal
+      batches={plannableBatches}
+      onClose={()=>setPlannerOpen(false)}
+      onGenerated={state.refresh}/>
+    }
   </>
 }
 
 export function StudentsPage() {
-  const { schoolId } = useAuth()
+  const { schoolId, role } = useAuth()
+  const isSuperAdmin = role === 'seedlore_super_admin'
+  const [detailsEditor, setDetailsEditor] = useState(null)
   const [search, setSearch] = useState('')
   const [batchFilter, setBatchFilter] = useState('')
   const [gradeFilter, setGradeFilter] = useState('')
@@ -569,7 +825,7 @@ export function StudentsPage() {
   const state = useRows(async () => {
     if (!schoolId) return []
     const { data, error } = await supabase.from('batch_enrollments')
-      .select('id,batch_id,status,enrolled_at,students(id,student_name,phone_number,class_teacher_name,school_classes(grade,section,display_name,class_code)),batches(batch_code,name),student_project_progress(status)')
+      .select('id,batch_id,status,enrolled_at,students(id,student_name,phone_number,class_teacher_name,strengths,areas_for_development,special_notes,school_classes(grade,section,display_name,class_code)),batches(batch_code,name),student_project_progress(status)')
       .eq('school_id',schoolId).order('enrolled_at',{ascending:false})
     if (error) throw error
     return data
@@ -599,6 +855,9 @@ export function StudentsPage() {
     }},
     {key:'enrolled',label:'Enrolled',render:(r)=>formatDate(r.enrolled_at)},
     {key:'status',label:'Status',render:(r)=><Badge>{r.status}</Badge>},
+    {key:'actions',label:'',render:(r)=>isSuperAdmin ? <Button variant="table" icon={Edit3} onClick={(event)=>{
+      event.stopPropagation(); setDetailsEditor({ type:'student', ...r.students })
+    }}>Edit details</Button> : null},
   ]
   return <>
     <PageHeader eyebrow="LEARNING RECORDS" title="Student progress" description="Authorized student enrollment and project completion view."
@@ -612,5 +871,10 @@ export function StudentsPage() {
       <FilterField label="Project state"><select value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}><option value="">All project states</option><option value="needs_attention">Needs attention</option>{['not_started','in_progress','submitted','needs_improvement','completed'].map((status) => <option key={status} value={status}>{labelize(status)}</option>)}</select></FilterField>
     </FilterBar>
     <Panel>{state.loading?<Loading/>:<DataTable columns={columns} rows={filteredStudents} emptyTitle={state.rows.length ? 'No students match these filters' : 'No enrolled students'}/>}</Panel>
+    {detailsEditor && <StudentDetailsEditor
+      record={detailsEditor}
+      onClose={()=>setDetailsEditor(null)}
+      onSaved={async()=>{ setDetailsEditor(null); await state.refresh() }}/>
+    }
   </>
 }

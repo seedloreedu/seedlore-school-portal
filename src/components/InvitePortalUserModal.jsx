@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { invitationRedirectUrl } from '../lib/appUrl'
 import { Button, Field, Modal, Notice } from './UI'
 
 export default function InvitePortalUserModal({ onClose, onSaved }) {
@@ -12,11 +13,17 @@ export default function InvitePortalUserModal({ onClose, onSaved }) {
   const submit = async (event) => {
     event.preventDefault(); setSaving(true); setError(''); setResult(null)
     const values = Object.fromEntries(new FormData(event.currentTarget))
+    let redirectTo
+    try {
+      redirectTo = invitationRedirectUrl()
+    } catch (redirectError) {
+      setError(redirectError.message); setSaving(false); return
+    }
     const response = await supabase.functions.invoke('invite-portal-user', {
       body: {
         email: values.email.trim().toLowerCase(),
         role,
-        redirect_to: window.location.origin,
+        redirect_to: redirectTo,
       },
     })
     let responseError = response.data?.error || ''

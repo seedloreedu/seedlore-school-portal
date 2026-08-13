@@ -91,8 +91,11 @@ export default function BatchEditorModal({ batch, schoolId, onClose, onSaved }) 
   const eligibleProjects = projects.filter((project) => project.course_id === courseId)
 
   useEffect(() => {
+    // Keep the batch's saved teachers while the eligible-teacher query is still
+    // loading. Filtering against the initial empty list cleared them on reopen.
+    if (loading) return
     setSelectedTeachers((current) => current.filter((id) => eligibleTeachers.some((teacher) => teacher.id === id)))
-  }, [selectedClassIds, teacherMemberships.length])
+  }, [eligibleTeachers, loading])
 
   const changePeriod = (nextPeriodId) => {
     setAcademicPeriodId(nextPeriodId)

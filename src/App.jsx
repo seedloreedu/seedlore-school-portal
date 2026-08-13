@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, BookOpenCheck, Database, KeyRound, ListChecks, Mail } from 'lucide-react'
 import AppShell from './components/AppShell'
-import { Button, Loading, Notice } from './components/UI'
+import { Button, Loading, Modal, Notice } from './components/UI'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import DashboardPage from './pages/DashboardPage'
@@ -178,6 +178,9 @@ function PasswordChangeRequired() {
 
 function Portal() {
   const { session, loading, error, mustChangePassword } = useAuth()
+  const [showInvitationWelcome, setShowInvitationWelcome] = useState(
+    () => new URLSearchParams(window.location.search).get('invitation') === 'welcome',
+  )
   const initial = window.location.hash.replace('#/','') || 'dashboard'
   const [page, setPage] = useState(initial)
   useEffect(() => {
@@ -186,8 +189,20 @@ function Portal() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
   const navigate = (next) => { setPage(next); window.location.hash = '#/' + next }
+  const closeInvitationWelcome = () => {
+    setShowInvitationWelcome(false)
+    const url = new URL(window.location.href)
+    url.searchParams.delete('invitation')
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash)
+  }
   if (loading) return <div className="full-loader"><Loading label="Opening your secure workspace..."/></div>
-  if (!session) return <LoginPage/>
+  if (!session) return <>
+    <LoginPage/>
+    {showInvitationWelcome && <Modal title="Welcome to the Seedlore Schools Portal" subtitle="Your invitation link is valid." onClose={closeInvitationWelcome}>
+      <Notice>To finish opening your account, sign in with the invited email address. We will send a secure one-time code to your inbox.</Notice>
+      <div className="form-actions"><Button onClick={closeInvitationWelcome}>Continue to sign in</Button></div>
+    </Modal>}
+  </>
   if (error) return <div className="full-loader"><div className="setup-card"><Notice tone="danger">{error}</Notice>
     <Button variant="secondary" onClick={()=>location.reload()}>Try again</Button></div></div>
   if (mustChangePassword) return <PasswordChangeRequired/>
@@ -198,7 +213,20 @@ function Portal() {
     trainers:<TrainersPage/>, certificates:<CertificatesPage/>, development:<DevelopmentPage/>,
     actions:<ActionCenterPage/>, calendar:<TrainerCalendarPage/>,
   }
-  return <AppShell page={page} onNavigate={navigate}>{pages[page] || pages.dashboard}</AppShell>
+  const invitedRole = session.user?.user_metadata?.invited_role === 'seedlore_trainer'
+    ? 'Seedlore Trainer'
+    : session.user?.user_metadata?.school_role === 'school_teacher' || session.user?.user_metadata?.invited_role === 'school_teacher'
+      ? 'School Teacher'
+      : 'portal member'
+
+  return <>
+    <AppShell page={page} onNavigate={navigate}>{pages[page] || pages.dashboard}</AppShell>
+    {showInvitationWelcome && <Modal title="Invitation accepted" subtitle="Welcome to the Seedlore Schools Portal" onClose={closeInvitationWelcome}>
+      <Notice tone="success">Your {invitedRole} account is ready.</Notice>
+      <p>You are securely signed in. Your available schools, classes and batches will appear after an administrator completes your assignments.</p>
+      <div className="form-actions"><Button onClick={closeInvitationWelcome}>Open my portal</Button></div>
+    </Modal>}
+  </>
 }
 
 export default function App() {

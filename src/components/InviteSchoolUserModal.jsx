@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Send } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { invitationRedirectUrl } from '../lib/appUrl'
 import { useAuth } from '../context/AuthContext'
 import { Button, Field, Modal, Notice } from './UI'
 import { roleLabels } from '../lib/format'
@@ -22,6 +23,12 @@ export default function InviteSchoolUserModal({ onClose, onSaved }) {
       setError('Phone number must contain 7-15 digits and may use a leading +, spaces, hyphens or parentheses.'); return
     }
     setSaving(true)
+    let redirectTo
+    try {
+      redirectTo = invitationRedirectUrl()
+    } catch (redirectError) {
+      setError(redirectError.message); setSaving(false); return
+    }
     const response = await supabase.functions.invoke('invite-school-user', {
       body: {
         email: values.email.trim().toLowerCase(),
@@ -29,7 +36,7 @@ export default function InviteSchoolUserModal({ onClose, onSaved }) {
         phone_number: phoneNumber || null,
         school_id: values.school_id,
         role: values.role,
-        redirect_to: window.location.origin,
+        redirect_to: redirectTo,
       },
     })
     let responseError = response.data?.error || ''

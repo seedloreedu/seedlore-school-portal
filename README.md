@@ -141,7 +141,12 @@ For Vercel/Netlify:
 
 - build command: npm run build
 - output directory: dist
-- variables: VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
+- variables: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY and VITE_APP_URL
+
+`VITE_APP_URL` must be the public HTTPS portal address. Invitation emails always use
+this address, including when an administrator sends an invitation from local development.
+Add the same origin (or the generated `?invitation=welcome` callback URL) to Supabase
+Authentication -> URL Configuration -> Redirect URLs.
 
 Hash routes are used, so no host rewrite is required.
 
