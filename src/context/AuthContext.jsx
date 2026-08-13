@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { clearSupabaseAuthStorage, supabase } from '../lib/supabase'
 
 const AuthContext = createContext(null)
 const platformPriority = ['seedlore_super_admin', 'seedlore_admin', 'seedlore_trainer']
@@ -146,12 +146,40 @@ export function AuthProvider({ children }) {
     if (id) localStorage.setItem('seedlore-school', id)
   }
 
+  const signOut = async () => {
+    let result
+    try {
+      result = await supabase.auth.signOut({ scope: 'local' })
+      return result
+    } finally {
+      // Supabase does not remove its persisted session when the remote logout
+      // request fails, so always clear the browser copy before showing login.
+      clearSupabaseAuthStorage()
+      if (!result || result.error) {
+        // With storage now empty, this emits a clean local SIGNED_OUT event
+        // without retrying the failed remote revocation request.
+        try { await supabase.auth.signOut({ scope: 'local' }) } catch { /* state is cleared below */ }
+      }
+      sessionUserIdRef.current = null
+      setSession(null)
+      setPortal(null)
+      setSchools([])
+      setSchoolId('')
+      setPasswordLoginEnabled(false)
+      setMustChangePassword(false)
+      setError('')
+      setSchoolError('')
+      setLoading(false)
+      localStorage.removeItem('seedlore-school')
+    }
+  }
+
   const value = {
     session, portal, schools, schoolId, selectSchool, role, isGlobalAdmin,
     passwordLoginEnabled, mustChangePassword,
     loading, error, schoolError, profileId: portal?.profile_id,
     signIn: (email, password) => supabase.auth.signInWithPassword({ email, password }),
-    signOut: () => supabase.auth.signOut(),
+    signOut,
     refreshPortal: () => loadPortal(session, true),
   }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

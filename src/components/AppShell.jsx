@@ -44,7 +44,9 @@ export default function AppShell({ page, onNavigate, children }) {
       <div className="sidebar-foot"><div className="support-card"><ShieldCheck size={21}/><div><b>Secure workspace</b><small>Row-level access enabled</small></div></div>
         <div className="profile-chip"><div className="avatar">{portal?.name?.slice(0,1) || 'S'}</div>
           <div><b>{portal?.name}</b><small>{roleLabels[role] || role}</small></div>
-          <button onClick={signOut} title="Sign out"><LogOut size={17}/></button>
+          <button className="sign-out-button" onClick={signOut} title="Sign out" aria-label="Sign out">
+            <LogOut size={17}/><span>Sign out</span>
+          </button>
         </div></div>
     </aside>
     {open && <button className="scrim" onClick={() => setOpen(false)} />}

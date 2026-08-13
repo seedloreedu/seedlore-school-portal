@@ -58,6 +58,26 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
   const [additionalContacts, setAdditionalContacts] = useState([])
   const [originalContactIds, setOriginalContactIds] = useState([])
   const [contactsLoading, setContactsLoading] = useState(Boolean(school))
+  const [seedloreContacts, setSeedloreContacts] = useState([])
+  const [seedloreContactsLoading, setSeedloreContactsLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    const loadSeedloreContacts = async () => {
+      setSeedloreContactsLoading(true)
+      const { data, error: loadError } = await supabase.from('profiles')
+        .select('id,full_name,email,phone_number,platform_roles!inner(role)')
+        .eq('status','active')
+        .in('platform_roles.role',['seedlore_super_admin','seedlore_admin','seedlore_trainer'])
+        .order('full_name')
+      if (cancelled) return
+      if (loadError) setError('Seedlore contacts could not be loaded: ' + loadError.message)
+      else setSeedloreContacts(data || [])
+      setSeedloreContactsLoading(false)
+    }
+    loadSeedloreContacts()
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     if (!school?.id) {
@@ -145,6 +165,7 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       school_code: schoolCode,
       name: values.name.trim(),
       campus_location: values.campus_location.trim(),
+      coordinator_profile_id: values.coordinator_profile_id || null,
       primary_contact_name: values.primary_contact_name.trim() || null,
       primary_contact_phone: contactPhone || null,
       primary_contact_email: values.primary_contact_email.trim().toLowerCase() || null,
@@ -170,7 +191,11 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
         p_grades: selectedGrades,
       })
       if (createResult.error) result = createResult
-      else result = await supabase.from('schools').select('*').eq('id', createResult.data).single()
+      else {
+        result = await supabase.from('schools').update({
+          coordinator_profile_id: payload.coordinator_profile_id,
+        }).eq('id', createResult.data).select().single()
+      }
     }
 
     if (result.error) setError(result.error.message)
@@ -235,11 +260,18 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       </Field>
       <Field label="School name"><input name="name" required minLength="2" defaultValue={school?.name}/></Field>
       <Field label="Campus / location" span><input name="campus_location" required defaultValue={school?.campus_location}/></Field>
-      <Field label="Primary contact name"><input name="primary_contact_name" defaultValue={school?.primary_contact_name}/></Field>
-      <Field label="Primary contact phone" hint="7-15 digits; +, spaces, hyphens and parentheses are allowed"><input name="primary_contact_phone"
+      <Field label="Seedlore primary contact" hint="Shown in the school's Quick Summary" span><select name="coordinator_profile_id"
+        defaultValue={school?.coordinator_profile_id || ''} disabled={seedloreContactsLoading}>
+        <option value="">{seedloreContactsLoading ? 'Loading Seedlore contacts...' : 'No Seedlore contact selected'}</option>
+        {seedloreContacts.map((contact) => <option key={contact.id} value={contact.id}>
+          {contact.full_name} - {contact.email}
+        </option>)}
+      </select></Field>
+      <Field label="School primary contact name"><input name="primary_contact_name" defaultValue={school?.primary_contact_name}/></Field>
+      <Field label="School primary contact phone" hint="7-15 digits; +, spaces, hyphens and parentheses are allowed"><input name="primary_contact_phone"
         type="tel" inputMode="tel" autoComplete="tel" maxLength="20" pattern="\+?[0-9 ()-]{7,20}"
         title="Enter 7-15 digits; a leading +, spaces, hyphens and parentheses are allowed." defaultValue={school?.primary_contact_phone}/></Field>
-      <Field label="Primary contact email"><input name="primary_contact_email" type="email" defaultValue={school?.primary_contact_email}/></Field>
+      <Field label="School primary contact email"><input name="primary_contact_email" type="email" defaultValue={school?.primary_contact_email}/></Field>
       <section className="assignment-section school-contacts-editor span">
         <header>
           <div><Users size={18}/><span><strong>Additional school contacts</strong>
@@ -286,7 +318,7 @@ export default function SchoolEditorModal({ school, onClose, onSaved }) {
       {error && <div className="span"><Notice tone="danger">{error}</Notice></div>}
       <div className="form-actions span">
         <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button type="submit" icon={school ? Save : School} disabled={saving || contactsLoading}>{saving ? 'Saving...' : school ? 'Save changes' : 'Create school'}</Button>
+        <Button type="submit" icon={school ? Save : School} disabled={saving || contactsLoading || seedloreContactsLoading}>{saving ? 'Saving...' : school ? 'Save changes' : 'Create school'}</Button>
       </div>
     </form>
   </Modal>

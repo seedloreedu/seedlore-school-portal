@@ -12,6 +12,13 @@ const json = (body: Record<string, unknown>, status = 200) =>
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
+const errorMessage = (error: unknown, fallback: string) => {
+  if (error instanceof Error) return error.message
+  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
+    return error.message
+  }
+  return fallback
+}
 
 const inferredName = (email: string) => {
   const localPart = email.split('@')[0]
@@ -199,7 +206,7 @@ Deno.serve(async (request) => {
       message: 'Invitation sent. Assign the user to a school before they access school data.',
     })
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Portal invitation failed.'
+    const message = errorMessage(error, 'Portal invitation failed.')
     return json({ error: message }, 400)
   }
 })

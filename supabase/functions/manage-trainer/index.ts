@@ -8,6 +8,13 @@ const cors = {
 }
 const reply = (body: Record<string, unknown>, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+const errorMessage = (error: unknown, fallback: string) => {
+  if (error instanceof Error) return error.message
+  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
+    return error.message
+  }
+  return fallback
+}
 
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: cors })
@@ -60,6 +67,8 @@ Deno.serve(async (request) => {
 
     let profile
     let invitationSent = false
+    let effectiveTrainerId = trainerId
+    let linkedExistingTrainer = false
     if (trainerId) {
       const existing = await admin.from('trainers').select('profile_id').eq('id', trainerId).single()
       if (existing.error) throw existing.error
@@ -92,6 +101,22 @@ Deno.serve(async (request) => {
         profile_id: profile.id, role: 'seedlore_trainer', assigned_by: actor.id,
       }, { onConflict: 'profile_id,role' })
       if (roleResult.error) throw roleResult.error
+
+      // Invitations created by invite-portal-user already have a minimal trainer
+      // row. Reuse that row instead of failing the unique profile_id constraint.
+      const existingTrainer = await admin.from('trainers').select('id')
+        .eq('profile_id', profile.id).maybeSingle()
+      if (existingTrainer.error) throw existingTrainer.error
+      if (existingTrainer.data) {
+        effectiveTrainerId = existingTrainer.data.id
+        linkedExistingTrainer = true
+      }
+    }
+
+    const codeOwner = await admin.from('trainers').select('id,profile_id').eq('trainer_code', code).maybeSingle()
+    if (codeOwner.error) throw codeOwner.error
+    if (codeOwner.data && codeOwner.data.profile_id !== profile.id) {
+      return reply({ error: `Trainer code ${code} is already in use. Choose another trainer code.` }, 409)
     }
 
     const payload = {
@@ -101,12 +126,19 @@ Deno.serve(async (request) => {
       joining_date: body.joining_date || null, status, created_by: actor.id,
       archived_at: status === 'archived' ? new Date().toISOString() : null,
     }
-    const saved = trainerId
-      ? await admin.from('trainers').update(payload).eq('id', trainerId).select('id').single()
+    const saved = effectiveTrainerId
+      ? await admin.from('trainers').update(payload).eq('id', effectiveTrainerId).select('id').single()
       : await admin.from('trainers').insert(payload).select('id').single()
     if (saved.error) throw saved.error
-    return reply({ trainer_id: saved.data.id, invitation_sent: invitationSent })
+    const clearInvite = await admin.from('profiles').update({ invited_role: null }).eq('id', profile.id)
+    if (clearInvite.error) throw clearInvite.error
+    return reply({
+      trainer_id: saved.data.id,
+      invitation_sent: invitationSent,
+      linked_existing_trainer: linkedExistingTrainer,
+      message: linkedExistingTrainer ? 'Existing trainer profile completed.' : 'Trainer profile saved.',
+    })
   } catch (error) {
-    return reply({ error: error instanceof Error ? error.message : 'Trainer operation failed.' }, 400)
+    return reply({ error: errorMessage(error, 'Trainer operation failed.') }, 400)
   }
 })

@@ -185,7 +185,8 @@ begin
   if new.session_id is not null and not exists(select 1 from public.sessions where id=new.session_id and batch_id=new.batch_id) then
     raise exception 'Development note session must belong to its batch';
   end if;
-  if not exists(select 1 from public.batch_trainers where batch_id=new.batch_id and trainer_profile_id=new.author_trainer_profile_id) then
+  if not private.has_platform_role(array['seedlore_super_admin']::public.app_role[])
+    and not exists(select 1 from public.batch_trainers where batch_id=new.batch_id and trainer_profile_id=new.author_trainer_profile_id) then
     raise exception 'Development note author must be assigned to the batch';
   end if;
   return new;
@@ -277,7 +278,11 @@ create policy development_select on public.student_development_notes for select 
 );
 drop policy if exists development_insert on public.student_development_notes;
 create policy development_insert on public.student_development_notes for insert to authenticated with check (
-  author_trainer_profile_id=private.current_profile_id() and private.is_assigned_trainer_for_batch(batch_id)
+  author_trainer_profile_id=private.current_profile_id()
+  and (
+    private.has_platform_role(array['seedlore_super_admin']::public.app_role[])
+    or private.is_assigned_trainer_for_batch(batch_id)
+  )
 );
 drop policy if exists development_update on public.student_development_notes;
 create policy development_update on public.student_development_notes for update to authenticated using (

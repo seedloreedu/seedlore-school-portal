@@ -238,6 +238,7 @@ export function DevelopmentPage(){
   const {schoolId,role,profileId}=useAuth()
   const [rows,setRows]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState('')
   const [editing,setEditing]=useState(null),[search,setSearch]=useState('')
+  const canAddObservation=['seedlore_super_admin','seedlore_trainer'].includes(role)
   const load=async()=>{
     setLoading(true);setError('')
     const r=await supabase.rpc('school_student_outcomes',{p_school_id:schoolId})
@@ -256,7 +257,7 @@ export function DevelopmentPage(){
     {error&&<Notice tone="danger">{error}</Notice>}
     {loading?<Loading/>:<div className="card-grid">{filtered.map(row=><Panel key={row.id}
       title={row.students?.student_name} subtitle={row.batches?.batch_code}
-      action={role==='seedlore_trainer'&&<Button icon={ClipboardPlus} onClick={()=>setEditing(row)}>Add observation</Button>}>
+      action={canAddObservation&&<Button icon={ClipboardPlus} onClick={()=>setEditing(row)}>Add observation</Button>}>
       {(row.student_development_notes||[]).length?<div className="timeline-list">{row.student_development_notes.map(n=><article key={n.id}>
         <header><b>{formatDate(n.observation_date)}</b><Badge>{n.visibility}</Badge></header>
         {n.strengths&&<p><strong>Strengths:</strong> {n.strengths}</p>}

@@ -3,7 +3,7 @@ import { ArrowRight, BookOpenCheck, Database, KeyRound, ListChecks, Mail } from 
 import AppShell from './components/AppShell'
 import { Button, Loading, Modal, Notice } from './components/UI'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { isSupabaseConfigured, supabase } from './lib/supabase'
+import { clearSupabaseAuthStorage, isSupabaseConfigured, supabase } from './lib/supabase'
 import DashboardPage from './pages/DashboardPage'
 import { BatchesPage, DeliveryPage, NominationsPage, PeoplePage, SchoolsPage, StudentsPage } from './pages/ResourcePages'
 import { ActionCenterPage, CertificatesPage, DevelopmentPage, TrainerCalendarPage, TrainersPage } from './pages/AdvancedPages'
@@ -34,6 +34,9 @@ function LoginPage() {
   const sendOtp = async (event) => {
     event.preventDefault(); setOtpBusy(true); setOtpError(''); setOtpMessage('')
     const normalizedEmail = otpEmail.trim().toLowerCase()
+    // Login must always start without a stale session left by an interrupted
+    // or failed logout, otherwise the previous account can be restored.
+    clearSupabaseAuthStorage()
     const { error } = await supabase.auth.signInWithOtp({
       email: normalizedEmail,
       options: { shouldCreateUser: false },
