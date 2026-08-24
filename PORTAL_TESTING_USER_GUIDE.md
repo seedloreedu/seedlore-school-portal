@@ -272,7 +272,7 @@ attendance recording.
 
 ### Record attendance
 
-1. Select **Attendance** for a completed session.
+1. Select **Take attendance** for a planned session, or **Edit attendance** for a completed session.
 2. Record each enrolled student's attendance using the available controls.
 3. Save and reopen the attendance record.
 

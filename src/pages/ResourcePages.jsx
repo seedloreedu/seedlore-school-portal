@@ -781,8 +781,9 @@ export function DeliveryPage() {
     {key:'status',label:'Status',render:(r)=><Badge>{r.status}</Badge>},
     {key:'action',label:'',render:(r)=>canDeliver ? <div className="table-actions">
       <Button variant="table" icon={Edit3} onClick={()=>setEditingSession(r)}>Edit</Button>
+      {r.status === 'planned' && <Button variant="table" icon={ClipboardCheck} onClick={()=>setAttendance(r)}>Take attendance</Button>}
       {r.status === 'planned' && <Button variant="table" icon={Check} onClick={()=>complete(r)}>Mark complete</Button>}
-      {r.status === 'completed' && <Button variant="table" icon={ClipboardCheck} onClick={()=>setAttendance(r)}>Attendance</Button>}
+      {r.status === 'completed' && <Button variant="table" icon={ClipboardCheck} onClick={()=>setAttendance(r)}>Edit attendance</Button>}
     </div> : null},
   ]
   return <>
