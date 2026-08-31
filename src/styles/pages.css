@@ -39,7 +39,9 @@
 .student-progress-list { display: grid; gap: 16px; }.progress-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; }
 .progress-title strong,.progress-title span { display: block; }.progress-title strong { color: #2e394e; font-size: 11px; }.progress-title span { color: #818c9e; font-size: 10px; margin-top: 2px; }.progress-title > b { color: #159a6b; font-size: 11px; }
 .inline-metrics { display: flex; justify-content: space-between; margin-top: 5px; color: #7f8a9b; font-size: 10px; }
+.project-table { overflow-x: auto; }
 .project-table-head,.project-table-row { display: grid; grid-template-columns: 1.6fr repeat(3,.6fr); gap: 10px; align-items: center; }
+.project-table-head.has-actions,.project-table-row.has-actions { min-width: 610px; grid-template-columns: 1.5fr repeat(3,.55fr) .9fr; }
 .project-table-head { padding: 8px 10px; color: #778397; background: #f6f8fb; border-radius: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
 .project-table-row { min-height: 43px; padding: 5px 10px; border-bottom: 1px solid #edf0f4; color: #5f6c81; font-size: 11px; text-align: center; }
 .project-table-row > div,.project-table-head > span:first-child { text-align: left; }

@@ -79,6 +79,63 @@ function StudentDetailsEditor({ record, onClose, onSaved }) {
   </Modal>
 }
 
+const projectProgressStatuses = ['not_started', 'in_progress', 'submitted', 'needs_improvement', 'completed']
+
+function ProjectProgressEditor({ enrollment, profileId, onClose, onSaved }) {
+  const [projects, setProjects] = useState(() => (enrollment.student_project_progress || []).map((item) => ({ ...item })))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const changeProject = (id, field, value) => {
+    setProjects((current) => current.map((item) => item.id === id ? { ...item, [field]: value } : item))
+  }
+
+  const submit = async (event) => {
+    event.preventDefault(); setSaving(true); setError('')
+    for (const project of projects) {
+      const original = enrollment.student_project_progress.find((item) => item.id === project.id)
+      const completedAt = project.status === 'completed'
+        ? (original?.status === 'completed' && original.completed_at ? original.completed_at : new Date().toISOString())
+        : null
+      const result = await supabase.from('student_project_progress').update({
+        status: project.status,
+        evidence_summary: project.evidence_summary?.trim() || null,
+        trainer_feedback: project.trainer_feedback?.trim() || null,
+        completed_at: completedAt,
+        updated_by: profileId,
+      }).eq('id', project.id)
+      if (result.error) {
+        setError(`${project.projects?.name || 'Project'} could not be updated: ${result.error.message}`)
+        setSaving(false)
+        return
+      }
+    }
+    await onSaved()
+    setSaving(false)
+  }
+
+  return <Modal title="Update project progress" subtitle={`${enrollment.students?.student_name} — ${enrollment.batches?.batch_code}`} onClose={onClose} wide>
+    {projects.length ? <form onSubmit={submit}>
+      <div className="project-progress-editor">
+        {projects.map((item) => <section key={item.id} className="project-progress-card">
+          <header><div><BookOpenCheck size={18}/><span><strong>{item.projects?.name || 'Project'}</strong><small>{item.projects?.project_code}</small></span></div><Badge>{item.status}</Badge></header>
+          <div className="form-grid">
+            <Field label="Progress status" span><select value={item.status} onChange={(event) => changeProject(item.id, 'status', event.target.value)}>
+              {projectProgressStatuses.map((status) => <option key={status} value={status}>{labelize(status)}</option>)}
+            </select></Field>
+            <Field label="Evidence / work summary" span><textarea rows="2" value={item.evidence_summary || ''} onChange={(event) => changeProject(item.id, 'evidence_summary', event.target.value)} placeholder="What the student submitted or demonstrated"/></Field>
+            <Field label="Feedback" span><textarea rows="2" value={item.trainer_feedback || ''} onChange={(event) => changeProject(item.id, 'trainer_feedback', event.target.value)} placeholder="Feedback or next steps"/></Field>
+          </div>
+        </section>)}
+      </div>
+      {error && <Notice tone="danger">{error}</Notice>}
+      <div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button type="submit" icon={ClipboardCheck} disabled={saving}>{saving ? 'Saving...' : 'Save project progress'}</Button></div>
+    </form> : <><Empty title="No projects assigned" detail="Assign projects to this batch before recording student progress."/>
+      <div className="form-actions"><Button type="button" variant="secondary" onClick={onClose}>Close</Button></div></>}
+  </Modal>
+}
+
 function NominationConsentEditor({ nomination, onClose, onSaved }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -815,9 +872,10 @@ export function DeliveryPage() {
 }
 
 export function StudentsPage() {
-  const { schoolId, role } = useAuth()
+  const { schoolId, role, profileId } = useAuth()
   const isSuperAdmin = role === 'seedlore_super_admin'
   const [detailsEditor, setDetailsEditor] = useState(null)
+  const [progressEditor, setProgressEditor] = useState(null)
   const [search, setSearch] = useState('')
   const [batchFilter, setBatchFilter] = useState('')
   const [gradeFilter, setGradeFilter] = useState('')
@@ -826,7 +884,7 @@ export function StudentsPage() {
   const state = useRows(async () => {
     if (!schoolId) return []
     const { data, error } = await supabase.from('batch_enrollments')
-      .select('id,batch_id,status,enrolled_at,students(id,student_name,phone_number,class_teacher_name,strengths,areas_for_development,special_notes,school_classes(grade,section,display_name,class_code)),batches(batch_code,name),student_project_progress(status)')
+      .select('id,batch_id,status,enrolled_at,students(id,student_name,phone_number,class_teacher_name,strengths,areas_for_development,special_notes,school_classes(grade,section,display_name,class_code)),batches(batch_code,name),student_project_progress(id,project_id,status,evidence_summary,trainer_feedback,completed_at,projects(project_code,name,sequence_number))')
       .eq('school_id',schoolId).order('enrolled_at',{ascending:false})
     if (error) throw error
     return data
@@ -856,9 +914,10 @@ export function StudentsPage() {
     }},
     {key:'enrolled',label:'Enrolled',render:(r)=>formatDate(r.enrolled_at)},
     {key:'status',label:'Status',render:(r)=><Badge>{r.status}</Badge>},
-    {key:'actions',label:'',render:(r)=>isSuperAdmin ? <Button variant="table" icon={Edit3} onClick={(event)=>{
-      event.stopPropagation(); setDetailsEditor({ type:'student', ...r.students })
-    }}>Edit details</Button> : null},
+    {key:'actions',label:'Actions',render:(r)=>isSuperAdmin ? <div className="row-actions">
+      <Button variant="table" icon={ClipboardCheck} onClick={(event)=>{ event.stopPropagation(); setProgressEditor(r) }}>Update projects</Button>
+      <Button variant="table" icon={Edit3} onClick={(event)=>{ event.stopPropagation(); setDetailsEditor({ type:'student', ...r.students }) }}>Edit details</Button>
+    </div> : null},
   ]
   return <>
     <PageHeader eyebrow="LEARNING RECORDS" title="Student progress" description="Authorized student enrollment and project completion view."
@@ -876,6 +935,12 @@ export function StudentsPage() {
       record={detailsEditor}
       onClose={()=>setDetailsEditor(null)}
       onSaved={async()=>{ setDetailsEditor(null); await state.refresh() }}/>
+    }
+    {progressEditor && <ProjectProgressEditor
+      enrollment={progressEditor}
+      profileId={profileId}
+      onClose={()=>setProgressEditor(null)}
+      onSaved={async()=>{ setProgressEditor(null); await state.refresh() }}/>
     }
   </>
 }
